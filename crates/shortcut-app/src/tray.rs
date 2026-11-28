@@ -8,6 +8,7 @@ pub enum TrayCommand {
     ToggleLauncher,
     ReloadPlugins,
     OpenSettings,
+    CheckForUpdates,
     Quit,
 }
 
@@ -57,6 +58,11 @@ mod macos {
                 send(TrayCommand::OpenSettings);
             }
 
+            #[unsafe(method(onCheckForUpdates:))]
+            fn on_check_for_updates(&self, _sender: Option<&AnyObject>) {
+                send(TrayCommand::CheckForUpdates);
+            }
+
             #[unsafe(method(onQuit:))]
             fn on_quit(&self, _sender: Option<&AnyObject>) {
                 send(TrayCommand::Quit);
@@ -75,6 +81,7 @@ mod macos {
     pub struct TrayHandle {
         status_item: Retained<NSStatusItem>,
         toggle_item: Retained<NSMenuItem>,
+        update_item: Retained<NSMenuItem>,
         _target: Retained<TrayMenuTarget>,
         _menu: Retained<NSMenu>,
     }
@@ -93,6 +100,15 @@ mod macos {
                 let tooltip = NSString::from_str(&format!("Shortcut ({hotkey_display})"));
                 button.setToolTip(Some(&tooltip));
             }
+        }
+
+        /// Updates the "Check for Updates..." tray menu item when a newer release is discovered.
+        pub fn set_update_available(&self, version: Option<&str>) {
+            let title = match version {
+                Some(ver) => format!("Update Available (v{ver})..."),
+                None => "Check for Updates...".to_string(),
+            };
+            self.update_item.setTitle(&NSString::from_str(&title));
         }
     }
 
@@ -154,6 +170,14 @@ mod macos {
         let toggle_item = add_item(&menu, mtm, &target, &toggle_title, sel!(onToggle:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add_item(&menu, mtm, &target, "Settings...", sel!(onOpenSettings:), ",");
+        let update_item = add_item(
+            &menu,
+            mtm,
+            &target,
+            "Check for Updates...",
+            sel!(onCheckForUpdates:),
+            "",
+        );
         add_item(&menu, mtm, &target, "Reload Plugins", sel!(onReload:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         add_item(&menu, mtm, &target, "Quit Shortcut", sel!(onQuit:), "q");
@@ -164,6 +188,7 @@ mod macos {
             TrayHandle {
                 status_item,
                 toggle_item,
+                update_item,
                 _target: target,
                 _menu: menu,
             },
@@ -209,6 +234,7 @@ impl gpui::Global for TrayHandle {}
 #[cfg(not(target_os = "macos"))]
 impl TrayHandle {
     pub fn update_hotkey_display(&self, _hotkey_display: &str) {}
+    pub fn set_update_available(&self, _version: Option<&str>) {}
 }
 
 #[cfg(not(target_os = "macos"))]

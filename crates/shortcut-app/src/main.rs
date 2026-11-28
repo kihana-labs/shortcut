@@ -10,6 +10,7 @@ mod settings_view;
 mod theme;
 mod tray;
 mod ui;
+mod updater;
 
 use std::sync::atomic::Ordering;
 
@@ -23,7 +24,9 @@ use shortcut_core::{CoreConfig, LauncherSession};
 
 use crate::hotkey::{HotkeyController, NO_HOTKEY_ID};
 use crate::launcher_view::{CANVAS_HEIGHT, CANVAS_WIDTH, LauncherView};
-use crate::settings_view::{AppController, open_or_focus_settings};
+use crate::settings_view::{
+    AppController, open_or_focus_settings, open_settings_for_updates, start_update_check,
+};
 use crate::tray::TrayCommand;
 
 fn main() {
@@ -116,6 +119,7 @@ fn main() {
                         settings: settings.clone(),
                         launcher_window: window_handle,
                         settings_window: None,
+                        update_state: updater::UpdateState::Idle,
                     });
 
                     if debug {
@@ -200,6 +204,9 @@ fn main() {
                                     TrayCommand::OpenSettings => {
                                         cx.update(|cx| open_or_focus_settings(None, cx));
                                     }
+                                    TrayCommand::CheckForUpdates => {
+                                        cx.update(open_settings_for_updates);
+                                    }
                                     TrayCommand::Quit => {
                                         cx.update(|cx| cx.quit());
                                         break;
@@ -210,6 +217,15 @@ fn main() {
                         })
                         .detach();
                     }
+
+                    // Quiet one-shot startup check for newer GitHub Releases (offline-safe).
+                    cx.spawn(async move |cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(8))
+                            .await;
+                        cx.update(|cx| start_update_check(true, cx));
+                    })
+                    .detach();
                 });
             })
             .detach();

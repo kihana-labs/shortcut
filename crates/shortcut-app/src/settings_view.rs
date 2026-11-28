@@ -10,7 +10,7 @@ use gpui_ce_elements::editable_text::{
     actions::{Enter, Escape, Tab},
     text_area, text_input,
 };
-use shortcut_core::{CoreConfig, Settings, ThemeMode, ThemePalette};
+use shortcut_core::{CoreConfig, HostSideEffect, Settings, ThemeMode, ThemePalette};
 use shortcut_sdk::{CollectionFieldSpec, CollectionItem, SettingFieldKind};
 
 use crate::focus_ring::{
@@ -22,6 +22,7 @@ use crate::launcher_view::{LauncherView, PluginDetail};
 use crate::theme::Theme;
 use crate::tray::TrayHandle;
 use crate::ui;
+use crate::updater::{self, CURRENT_VERSION, CheckOutcome, ReleaseUpdate, UpdateState};
 
 const SETTINGS_WIDTH: f32 = 820.0;
 const SETTINGS_HEIGHT: f32 = 600.0;
@@ -53,9 +54,158 @@ pub struct AppController {
     pub settings: Settings,
     pub launcher_window: WindowHandle<LauncherView>,
     pub settings_window: Option<WindowHandle<SettingsView>>,
+    pub update_state: UpdateState,
 }
 
 impl gpui::Global for AppController {}
+
+/// Updates the shared self-updater state, refreshes the menu bar tray item label,
+/// and notifies the Settings window if it is currently open.
+pub fn set_update_state(state: UpdateState, cx: &mut App) {
+    if let Some(tray) = cx.try_global::<TrayHandle>() {
+        let available_version = match &state {
+            UpdateState::Available(rel) => Some(rel.version.as_str()),
+            _ => None,
+        };
+        tray.set_update_available(available_version);
+    }
+
+    let settings_window = if cx.has_global::<AppController>() {
+        let app = cx.global_mut::<AppController>();
+        app.update_state = state;
+        app.settings_window
+    } else {
+        None
+    };
+
+    if let Some(handle) = settings_window {
+        let _ = handle.update(cx, |_, _, cx| {
+            cx.notify();
+        });
+    }
+}
+
+/// Checks GitHub Releases on a background thread. When `silent` is true (used for the
+/// quiet startup check), network errors and up-to-date results are ignored without changing UI.
+pub fn start_update_check(silent: bool, cx: &mut App) {
+    let busy = cx.try_global::<AppController>().is_some_and(|app| {
+        matches!(
+            app.update_state,
+            UpdateState::Checking | UpdateState::Installing { .. }
+        )
+    });
+    if busy {
+        return;
+    }
+
+    if !silent {
+        set_update_state(UpdateState::Checking, cx);
+    }
+
+    cx.spawn(async move |async_cx| {
+        let outcome = async_cx
+            .background_executor()
+            .spawn(async { updater::check_for_update() })
+            .await;
+
+        async_cx.update(|cx| match outcome {
+            Ok(CheckOutcome::UpdateAvailable(rel)) => {
+                set_update_state(UpdateState::Available(rel), cx);
+            }
+            Ok(CheckOutcome::UpToDate) => {
+                if !silent {
+                    set_update_state(UpdateState::UpToDate, cx);
+                }
+            }
+            Err(err) => {
+                if !silent {
+                    set_update_state(UpdateState::Error(err), cx);
+                }
+            }
+        });
+    })
+    .detach();
+}
+
+/// Downloads, SHA-256 verifies, stages, and schedules an atomic bundle swap for `update`,
+/// then quits Shortcut cleanly so the detached helper replaces `Shortcut.app` and relaunches.
+pub fn start_update_install(update: ReleaseUpdate, cx: &mut App) {
+    let already_installing = cx
+        .try_global::<AppController>()
+        .is_some_and(|app| matches!(app.update_state, UpdateState::Installing { .. }));
+    if already_installing {
+        return;
+    }
+
+    let version = update.version.clone();
+    set_update_state(
+        UpdateState::Installing {
+            version: version.clone(),
+            stage: format!("Downloading & verifying v{version}…"),
+        },
+        cx,
+    );
+
+    cx.spawn(async move |async_cx| {
+        let result = async_cx
+            .background_executor()
+            .spawn(async move { updater::download_and_schedule_install(&update) })
+            .await;
+
+        match result {
+            Ok(()) => {
+                async_cx.update(|cx| {
+                    set_update_state(
+                        UpdateState::Installing {
+                            version,
+                            stage: "Installing & restarting…".to_string(),
+                        },
+                        cx,
+                    );
+                });
+                async_cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_millis(150))
+                    .await;
+                async_cx.update(|cx| cx.quit());
+            }
+            Err(err) => {
+                async_cx.update(|cx| {
+                    set_update_state(UpdateState::Error(err), cx);
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// Opens Settings on the General tab and initiates an update check if one isn't already active
+/// or waiting for user confirmation to install.
+pub fn open_settings_for_updates(cx: &mut App) {
+    open_or_focus_settings(None, cx);
+
+    if let Some(handle) = cx
+        .try_global::<AppController>()
+        .and_then(|app| app.settings_window)
+    {
+        let _ = handle.update(cx, |view, window, cx| {
+            view.tab = SettingsTab::General;
+            view.collection_editor = None;
+            window.focus(&view.focus_handle, cx);
+            cx.notify();
+        });
+    }
+
+    let should_check = cx.try_global::<AppController>().is_none_or(|app| {
+        matches!(
+            app.update_state,
+            UpdateState::Idle | UpdateState::UpToDate | UpdateState::Error(_)
+        )
+    });
+    if should_check {
+        start_update_check(false, cx);
+    }
+}
 
 /// Opens the self-contained native Settings window, or focuses it if already open.
 /// When `target_plugin` is `Some(id)`, switches directly to the Plugins tab with `id` selected.
@@ -143,6 +293,7 @@ struct GeneralFocusHandles {
     max_results: FocusHandle,
     script_timeout: FocusHandle,
     copy_path: FocusHandle,
+    check_updates: FocusHandle,
     ring: FocusRing,
     _subs: Vec<Subscription>,
 }
@@ -156,6 +307,7 @@ impl GeneralFocusHandles {
         let max_results = cx.focus_handle().tab_stop(true).tab_index(4);
         let script_timeout = cx.focus_handle().tab_stop(true).tab_index(5);
         let copy_path = cx.focus_handle().tab_stop(true).tab_index(6);
+        let check_updates = cx.focus_handle().tab_stop(true).tab_index(7);
         let ring = FocusRing::new(vec![
             record_hotkey.clone(),
             theme_mode.clone(),
@@ -164,6 +316,7 @@ impl GeneralFocusHandles {
             max_results.clone(),
             script_timeout.clone(),
             copy_path.clone(),
+            check_updates.clone(),
         ]);
         let subs = ring.observe_focus(window, cx);
         Self {
@@ -174,6 +327,7 @@ impl GeneralFocusHandles {
             max_results,
             script_timeout,
             copy_path,
+            check_updates,
             ring,
             _subs: subs,
         }
@@ -318,10 +472,16 @@ impl SettingsView {
             .unwrap_or_default()
     }
 
+    fn current_update_state(cx: &App) -> UpdateState {
+        cx.try_global::<AppController>()
+            .map(|app| app.update_state.clone())
+            .unwrap_or_default()
+    }
+
     fn config_dir_string(cx: &App) -> String {
         cx.try_global::<AppController>()
             .map(|app| app.config.config_dir().display().to_string())
-            .unwrap_or_else(|| "~/.shortcut".to_string())
+            .unwrap_or_else(|| "~/.kihana/shortcut".to_string())
     }
 
     fn selected_plugin(&self) -> Option<&PluginDetail> {
@@ -908,6 +1068,20 @@ impl SettingsView {
                 cx.stop_propagation();
                 return;
             }
+            if self.general_focus.check_updates.is_focused(window)
+                && matches!(key, "enter" | "space")
+            {
+                match Self::current_update_state(cx) {
+                    UpdateState::Available(rel) => start_update_install(rel, cx),
+                    UpdateState::Idle | UpdateState::UpToDate | UpdateState::Error(_) => {
+                        start_update_check(false, cx);
+                    }
+                    UpdateState::Checking | UpdateState::Installing { .. } => {}
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
         }
 
         // Plugins sidebar keyboard navigation when browsing
@@ -1047,6 +1221,8 @@ impl SettingsView {
         let results_focused = self.general_focus.max_results.is_focused(window);
         let timeout_focused = self.general_focus.script_timeout.is_focused(window);
         let copy_focused = self.general_focus.copy_path.is_focused(window);
+        let update_focused = self.general_focus.check_updates.is_focused(window);
+        let update_state = Self::current_update_state(cx);
 
         let active_theme_idx = ThemeMode::ALL.iter().position(|m| *m == settings.theme);
         let theme_options: Vec<ui::SegmentOption> = ThemeMode::ALL
@@ -1785,6 +1961,7 @@ impl SettingsView {
                                     ),
                             ),
                     )
+                    .child(self.render_updates_card(update_state, update_focused, cx))
                     .child(
                         div()
                             .pt_2()
@@ -1799,7 +1976,7 @@ impl SettingsView {
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.text_muted)
-                                    .child("Shortcut  ·  v0.1.0"),
+                                    .child(format!("Shortcut  ·  v{CURRENT_VERSION}")),
                             ),
                     ),
             );
@@ -1834,6 +2011,221 @@ impl SettingsView {
             .child(body)
             .child(footer)
             .into_any_element()
+    }
+
+    fn render_updates_card(
+        &self,
+        update_state: UpdateState,
+        update_focused: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+
+        let (dot_color, status_text, status_color) = match &update_state {
+            UpdateState::Idle => (
+                t.text_subtle,
+                "Check GitHub Releases for new versions".to_string(),
+                t.text_subtle,
+            ),
+            UpdateState::Checking => (
+                t.pending,
+                "Checking GitHub Releases…".to_string(),
+                t.text_muted,
+            ),
+            UpdateState::UpToDate => (
+                t.ready,
+                "You’re running the latest version".to_string(),
+                t.text_muted,
+            ),
+            UpdateState::Available(rel) => (
+                t.accent,
+                format!("Version {} is ready to install", rel.version),
+                t.text,
+            ),
+            UpdateState::Installing { stage, .. } => (t.pending, stage.clone(), t.text_muted),
+            UpdateState::Error(err) => (t.destructive, err.clone(), t.destructive),
+        };
+
+        let controls: AnyElement = match update_state {
+            UpdateState::Available(rel) => {
+                let notes_url = rel.html_url.clone();
+                let install_label = format!("Update to v{}", rel.version);
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("update-release-notes")
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded(px(7.0))
+                            .bg(t.chip_bg)
+                            .border_1()
+                            .border_color(t.chip_border)
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_muted)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(t.row_selected).text_color(t.text))
+                            .on_click(move |_, _, _| {
+                                let _ = shortcut_core::execute_os_effect(
+                                    &HostSideEffect::OpenUrl(notes_url.clone()),
+                                );
+                            })
+                            .child("Notes"),
+                    )
+                    .child(
+                        div()
+                            .id("update-action-btn")
+                            .track_focus(&self.general_focus.check_updates)
+                            .px_3()
+                            .py_1p5()
+                            .rounded(px(7.0))
+                            .bg(t.cta_bg)
+                            .border_1()
+                            .border_color(if update_focused {
+                                t.focus_border
+                            } else {
+                                t.cta_border
+                            })
+                            .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.cta_text)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(t.cta_hover))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                start_update_install(rel.clone(), cx);
+                            }))
+                            .child(install_label),
+                    )
+                    .into_any_element()
+            }
+            UpdateState::Checking => div()
+                .id("update-action-btn")
+                .track_focus(&self.general_focus.check_updates)
+                .flex_shrink_0()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(7.0))
+                .bg(t.surface_sunken)
+                .border_1()
+                .border_color(if update_focused {
+                    t.focus_border
+                } else {
+                    t.divider
+                })
+                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_subtle)
+                .child("Checking…")
+                .into_any_element(),
+            UpdateState::Installing { .. } => div()
+                .id("update-action-btn")
+                .track_focus(&self.general_focus.check_updates)
+                .flex_shrink_0()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(7.0))
+                .bg(t.surface_sunken)
+                .border_1()
+                .border_color(if update_focused {
+                    t.focus_border
+                } else {
+                    t.divider
+                })
+                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_subtle)
+                .child("Updating…")
+                .into_any_element(),
+            UpdateState::Idle | UpdateState::UpToDate | UpdateState::Error(_) => div()
+                .id("update-action-btn")
+                .track_focus(&self.general_focus.check_updates)
+                .flex_shrink_0()
+                .px_2p5()
+                .py_1p5()
+                .rounded(px(7.0))
+                .bg(t.chip_bg)
+                .border_1()
+                .border_color(if update_focused {
+                    t.focus_border
+                } else {
+                    t.chip_border
+                })
+                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(t.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.row_selected).text_color(t.text))
+                .on_click(cx.listener(|_, _, _, cx| {
+                    start_update_check(false, cx);
+                }))
+                .child("Check for Updates")
+                .into_any_element(),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(ui::section_eyebrow("Updates", t))
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(16.0))
+                    .bg(t.surface_card)
+                    .border_1()
+                    .border_color(t.divider)
+                    .shadow(vec![t.top_specular_shadow()])
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text)
+                                    .child(format!("Shortcut v{CURRENT_VERSION}")),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .size(px(6.0))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(dot_color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(status_color)
+                                            .min_w_0()
+                                            .child(status_text),
+                                    ),
+                            ),
+                    )
+                    .child(controls),
+            )
     }
 
     fn render_plugins_tab(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
