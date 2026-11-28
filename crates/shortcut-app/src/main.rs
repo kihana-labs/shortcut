@@ -173,6 +173,22 @@ fn main() {
 
                             while let Some(cmd) = async_rx.next().await {
                                 match cmd {
+                                    TrayCommand::RunActivityAction => {
+                                        let _ = cx.update_window(
+                                            window_handle.into(),
+                                            |view, window, cx| {
+                                                if let Ok(launcher) =
+                                                    view.downcast::<LauncherView>()
+                                                {
+                                                    launcher.update(cx, |launcher, cx| {
+                                                        launcher.trigger_tray_activity_action(
+                                                            window, cx,
+                                                        );
+                                                    });
+                                                }
+                                            },
+                                        );
+                                    }
                                     TrayCommand::ToggleLauncher => {
                                         let _ = cx.update_window(
                                             window_handle.into(),
@@ -224,6 +240,27 @@ fn main() {
                             .timer(std::time::Duration::from_secs(8))
                             .await;
                         cx.update(|cx| start_update_check(true, cx));
+                    })
+                    .detach();
+
+                    // Lightweight background poll for plugin live status badges (e.g. active
+                    // recording timer in menu bar) and async completion/error HUD notices.
+                    cx.spawn(async move |cx| {
+                        loop {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(500))
+                                .await;
+                            let updated = cx.update_window(window_handle.into(), |view, _, cx| {
+                                if let Ok(launcher) = view.downcast::<LauncherView>() {
+                                    launcher.update(cx, |launcher, cx| {
+                                        launcher.poll_plugin_background(cx);
+                                    });
+                                }
+                            });
+                            if updated.is_err() {
+                                break;
+                            }
+                        }
                     })
                     .detach();
                 });

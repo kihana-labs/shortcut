@@ -153,6 +153,22 @@ impl LauncherSession {
         self.refresh_root_matches();
     }
 
+    /// Invokes the quick action declared by whichever plugin is currently reporting a
+    /// [`shortcut_sdk::StatusActivity`] (e.g. clicking "Stop Recording" in the menu bar).
+    pub fn trigger_active_status_action(&mut self) -> Vec<HostSideEffect> {
+        let Some((plugin_id, activity)) = self.registry.active_status_activity() else {
+            return Vec::new();
+        };
+        match self.registry.execute(
+            &plugin_id,
+            &activity.action_command_id,
+            &activity.action_args,
+        ) {
+            Ok(effects) => self.apply_effects(&plugin_id, &activity.action_command_id, effects),
+            Err(err) => vec![HostSideEffect::ShowWarning(err.message().to_string())],
+        }
+    }
+
     /// Executes an action on the currently focused `ListItem` or `DetailView` matching a
     /// normalized shortcut string such as `"⌘C"`, `"⌘I"`, or `"⌘E"`.
     pub fn trigger_view_shortcut(&mut self, shortcut_badge: &str) -> Option<Vec<HostSideEffect>> {

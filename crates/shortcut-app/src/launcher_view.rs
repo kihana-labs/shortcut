@@ -13,10 +13,13 @@ use gpui_ce_elements::editable_text::{
     text_input,
 };
 use shortcut_core::{HostSideEffect, LauncherSession, Settings, execute_os_effect};
-use shortcut_sdk::{Accessory, ActionStyle, CommandSpec, Effect, PluginSettingsSchema, View};
+use shortcut_sdk::{
+    Accessory, ActionStyle, CommandSpec, Effect, PluginSettingsSchema, StatusActivity, View,
+};
 
 use crate::icons::{self, VectorIcon};
 use crate::theme::Theme;
+use crate::tray::TrayHandle;
 use crate::ui;
 
 pub const LAUNCHER_WIDTH: f32 = 680.0;
@@ -77,6 +80,7 @@ pub struct LauncherView {
     entrance_start: Option<Instant>,
     hud_notice: Option<InlineNotice>,
     hud_generation: u64,
+    last_activity: Option<StatusActivity>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -125,6 +129,7 @@ impl LauncherView {
             entrance_start: Some(Instant::now()),
             hud_notice: None,
             hud_generation: 0,
+            last_activity: None,
             _subscriptions: vec![activation_sub, appearance_sub],
         };
 
@@ -158,6 +163,41 @@ impl LauncherView {
         self.input_sub = Self::subscribe_input(&fresh, window, cx);
         self.input = fresh;
         self.synced_input_version = None;
+    }
+
+    pub fn poll_plugin_background(&mut self, cx: &mut Context<Self>) {
+        let notices = self.session.registry().drain_notices();
+        if !notices.is_empty() {
+            let needs_reload = notices.iter().any(|n| n.reload_commands);
+            if needs_reload {
+                self.session.reload_plugins();
+                crate::settings_view::notify_settings_plugins_changed(self.plugin_details(), cx);
+                cx.notify();
+            }
+            for notice in notices {
+                crate::hud::show_floating_hud_styled(notice.message, notice.is_error, cx);
+            }
+        }
+        self.sync_status_activity(cx);
+    }
+
+    pub fn trigger_tray_activity_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let effects = self.session.trigger_active_status_action();
+        self.run_host_effects(effects, window, cx);
+    }
+
+    fn sync_status_activity(&mut self, cx: &mut Context<Self>) {
+        let current = self
+            .session
+            .registry()
+            .active_status_activity()
+            .map(|(_, activity)| activity);
+        if current != self.last_activity {
+            if let Some(tray) = cx.try_global::<TrayHandle>() {
+                tray.set_activity(current.as_ref());
+            }
+            self.last_activity = current;
+        }
     }
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -457,7 +497,7 @@ impl LauncherView {
         let will_hide = effects
             .iter()
             .any(|e| matches!(e, HostSideEffect::HideWindow));
-        let mut floating_hud: Option<String> = None;
+        let mut floating_hud: Option<(String, bool)> = None;
         let mut open_settings_target: Option<Option<String>> = None;
 
         for effect in effects {
@@ -465,7 +505,7 @@ impl LauncherView {
                 HostSideEffect::OpenUrl(_) | HostSideEffect::OpenPath(_) => {
                     if let Err(err) = execute_os_effect(&effect) {
                         if will_hide {
-                            floating_hud = Some(err);
+                            floating_hud = Some((err, true));
                         } else {
                             self.show_inline_notice(err, true, cx);
                         }
@@ -484,7 +524,7 @@ impl LauncherView {
                     Err(err) => {
                         let msg = format!("Failed to read image: {err}");
                         if will_hide {
-                            floating_hud = Some(msg);
+                            floating_hud = Some((msg, true));
                         } else {
                             self.show_inline_notice(msg, true, cx);
                         }
@@ -492,14 +532,14 @@ impl LauncherView {
                 },
                 HostSideEffect::ShowHud(message) => {
                     if will_hide {
-                        floating_hud = Some(message);
+                        floating_hud = Some((message, false));
                     } else {
                         self.show_inline_notice(message, false, cx);
                     }
                 }
                 HostSideEffect::ShowWarning(message) => {
                     if will_hide {
-                        floating_hud = Some(message);
+                        floating_hud = Some((message, true));
                     } else {
                         self.show_inline_notice(message, true, cx);
                     }
@@ -513,9 +553,11 @@ impl LauncherView {
             }
         }
 
-        if let Some(message) = floating_hud {
-            crate::hud::show_floating_hud(message, cx);
+        if let Some((message, is_error)) = floating_hud {
+            crate::hud::show_floating_hud_styled(message, is_error, cx);
         }
+
+        self.sync_status_activity(cx);
 
         if let Some(target_plugin) = open_settings_target {
             crate::settings_view::open_or_focus_settings(target_plugin, cx);

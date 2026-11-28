@@ -1,19 +1,22 @@
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use shortcut_sdk::{
     Accessory, Action, ArgumentSpec, CommandMode, CommandSpec, DetailView, Effect, ListItem,
-    ListView, MetadataItem, Plugin, PluginContext, PluginError, PluginMetadata, PluginResult,
-    PluginSettingsSchema, Preview, SettingField, SettingFieldKind, View,
+    ListView, MetadataItem, Plugin, PluginContext, PluginError, PluginMetadata, PluginNotice,
+    PluginResult, PluginSettingsSchema, Preview, SettingField, SettingFieldKind, StatusActivity,
+    View,
 };
 
 const PLUGIN_ID: &str = "screenshots";
 const CMD_AREA: &str = "area";
 const CMD_FULLSCREEN: &str = "fullscreen";
 const CMD_RECORD: &str = "record";
+const CMD_RECORD_WINDOW: &str = "record-window";
 const CMD_RECENT: &str = "recent";
 
 const SETTING_AUTO_COPY: &str = "auto_copy";
@@ -113,6 +116,8 @@ pub enum CaptureKind {
     Video {
         duration_secs: u64,
         format: String,
+        #[serde(default)]
+        thumbnail_file: Option<String>,
     },
 }
 
@@ -135,10 +140,46 @@ struct PersistedStore {
     entries: Vec<CaptureEntry>,
 }
 
-struct ActiveRecording {
-    pid: u32,
-    started_at: Instant,
-    limit_secs: u64,
+/// Target region passed to macOS `/usr/sbin/screencapture -v`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordTarget {
+    /// Record the active display (`-D <display_index>`, 1-based).
+    Display(u32),
+    /// Record a specific screen rectangle (`-R x,y,width,height`) with even dimensions.
+    Rect {
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        label: String,
+    },
+}
+
+impl RecordTarget {
+    fn label(&self) -> String {
+        match self {
+            Self::Display(1) => "Screen".to_string(),
+            Self::Display(n) => format!("Display {n}"),
+            Self::Rect { label, .. } => label.clone(),
+        }
+    }
+}
+
+enum RecordingPhase {
+    Starting {
+        limit_secs: u64,
+        cancel_requested: bool,
+        target_label: String,
+    },
+    Recording {
+        pid: u32,
+        stdin: Option<ChildStdin>,
+        started_at: Instant,
+        limit_secs: u64,
+        stopping: bool,
+        target_label: String,
+    },
+    Processing,
 }
 
 #[derive(Default)]
@@ -147,7 +188,8 @@ struct SharedState {
     storage_dir: Option<PathBuf>,
     config: ScreenshotsConfig,
     entries: Vec<CaptureEntry>,
-    active_recording: Option<ActiveRecording>,
+    active_recording: Option<RecordingPhase>,
+    pending_notices: Vec<PluginNotice>,
 }
 
 /// Parsed user input for `rec <duration>`.
@@ -295,6 +337,22 @@ impl ScreenshotsPlugin {
         storage_dir
     }
 
+    fn remove_entry_files(storage_dir: &Path, entry: &CaptureEntry) {
+        let _ = std::fs::remove_file(Self::capture_path(storage_dir, &entry.file_name));
+        if let CaptureKind::Video {
+            thumbnail_file: Some(thumb),
+            ..
+        } = &entry.kind
+        {
+            let _ = std::fs::remove_file(Self::capture_path(storage_dir, thumb));
+        }
+    }
+
+    fn push_notice(state: &Arc<Mutex<SharedState>>, notice: PluginNotice) {
+        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.pending_notices.push(notice);
+    }
+
     fn record_entry(state: &Arc<Mutex<SharedState>>, entry: CaptureEntry) {
         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
         guard.entries.insert(0, entry);
@@ -303,7 +361,7 @@ impl ScreenshotsPlugin {
             if let Some(old) = guard.entries.pop()
                 && let Some(dir) = storage_dir.as_deref()
             {
-                let _ = std::fs::remove_file(Self::capture_path(dir, &old.file_name));
+                Self::remove_entry_files(dir, &old);
             }
         }
         let _ = Self::persist_locked(&guard);
@@ -315,6 +373,8 @@ impl ScreenshotsPlugin {
                 "Screenshots require macOS (/usr/sbin/screencapture)".into(),
             ));
         }
+        #[cfg(target_os = "macos")]
+        macos_capture::ensure_screen_recording_permission()?;
 
         let storage_dir = self.ensure_initialized(ctx);
         let config = {
@@ -343,14 +403,22 @@ impl ScreenshotsPlugin {
                     .arg(&raw_path)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null());
+                    .stderr(Stdio::piped());
 
-                let Ok(status) = cmd.status() else {
+                let Ok(output) = cmd.output() else {
                     let _ = std::fs::remove_file(&raw_path);
+                    Self::push_notice(
+                        &state,
+                        PluginNotice::error("Failed to run macOS screencapture", false),
+                    );
                     return;
                 };
-                if !status.success() || !raw_path.is_file() {
+                if !output.status.success() || !raw_path.is_file() {
                     let _ = std::fs::remove_file(&raw_path);
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    if !stderr.is_empty() {
+                        Self::push_notice(&state, PluginNotice::error(stderr, false));
+                    }
                     return;
                 }
 
@@ -393,85 +461,160 @@ impl ScreenshotsPlugin {
                         },
                     },
                 );
+
+                let copy_suffix = if config.auto_copy { " · Copied" } else { "" };
+                let size_text = if let Some(pct) = savings_percent(original_bytes, final_bytes) {
+                    format!("{}, -{pct}%", format_bytes(final_bytes))
+                } else {
+                    format_bytes(final_bytes)
+                };
+                Self::push_notice(
+                    &state,
+                    PluginNotice::info(format!("Screenshot saved ({size_text}){copy_suffix}"), false),
+                );
             });
 
         Ok(())
     }
 
-    fn start_recording(&self, duration_secs: u64, ctx: &PluginContext) -> PluginResult<String> {
+    fn start_recording(
+        &self,
+        duration_secs: u64,
+        target: RecordTarget,
+        ctx: &PluginContext,
+    ) -> PluginResult<String> {
         if !cfg!(target_os = "macos") {
             return Err(PluginError::Unsupported(
                 "Screen recording requires macOS (/usr/sbin/screencapture)".into(),
             ));
         }
+        #[cfg(target_os = "macos")]
+        macos_capture::ensure_screen_recording_permission()?;
 
         let storage_dir = self.ensure_initialized(ctx);
         let limit_secs = duration_secs.clamp(1, MAX_RECORDING_SECS);
+        let target_label = target.label();
         let config = {
-            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if guard.active_recording.is_some() {
                 return Err(PluginError::Runtime(
-                    "a screen recording is already in progress".into(),
+                    "A screen recording is already in progress — run `rec` to stop it".into(),
                 ));
             }
+            // Mark recording active synchronously so menu bar & launcher update with zero race.
+            guard.active_recording = Some(RecordingPhase::Starting {
+                limit_secs,
+                cancel_requested: false,
+                target_label: target_label.clone(),
+            });
             guard.config.clone()
         };
 
         let state = Arc::clone(&self.state);
+        let thread_target_label = target_label.clone();
         let _ = std::thread::Builder::new()
             .name("shortcut-screen-record".into())
             .spawn(move || {
                 std::thread::sleep(HIDE_SETTLE_DELAY);
+
+                // Abort cleanly if the user cancelled during the hide settle window.
+                {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if matches!(
+                        guard.active_recording,
+                        Some(RecordingPhase::Starting {
+                            cancel_requested: true,
+                            ..
+                        }) | None
+                    ) {
+                        guard.active_recording = None;
+                        guard
+                            .pending_notices
+                            .push(PluginNotice::info("Recording cancelled", true));
+                        return;
+                    }
+                }
+
                 let _ = std::fs::create_dir_all(&storage_dir);
 
                 let ts = now_unix_secs();
                 let id = format!("rec-{ts}-{}", unique_suffix());
                 let raw_path = storage_dir.join(format!("{id}.raw.mov"));
 
+                let args = build_record_args(&target, limit_secs, config.show_clicks, &raw_path);
                 let mut cmd = Command::new("/usr/sbin/screencapture");
-                cmd.arg("-v")
-                    .arg("-i")
-                    .arg("-V")
-                    .arg(limit_secs.to_string())
-                    .arg("-x");
-                if config.show_clicks {
-                    cmd.arg("-k");
-                }
-                cmd.arg(&raw_path)
-                    .stdin(Stdio::null())
+                cmd.args(&args)
+                    // Keep stdin piped and open: `screencapture -v` monitors stdin for
+                    // "type any character (or ctrl-c) to stop" and exits immediately on EOF.
+                    .stdin(Stdio::piped())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null());
+                    .stderr(Stdio::piped());
 
-                let Ok(mut child) = cmd.spawn() else {
-                    let _ = std::fs::remove_file(&raw_path);
-                    return;
+                let mut child = match cmd.spawn() {
+                    Ok(child) => child,
+                    Err(err) => {
+                        let _ = std::fs::remove_file(&raw_path);
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.active_recording = None;
+                        guard.pending_notices.push(PluginNotice::error(
+                            format!("Failed to start recording: {err}"),
+                            true,
+                        ));
+                        return;
+                    }
                 };
 
+                let child_stdin = child.stdin.take();
+                let mut child_stderr = child.stderr.take();
                 let started_at = Instant::now();
                 {
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.active_recording = Some(ActiveRecording {
+                    guard.active_recording = Some(RecordingPhase::Recording {
                         pid: child.id(),
+                        stdin: child_stdin,
                         started_at,
                         limit_secs,
+                        stopping: false,
+                        target_label: thread_target_label.clone(),
                     });
                 }
 
-                let _ = child.wait();
+                let status = child.wait();
                 let elapsed_secs = started_at.elapsed().as_secs().clamp(1, limit_secs);
 
-                {
+                let mut stderr_text = String::new();
+                if let Some(mut err_pipe) = child_stderr.take() {
+                    let _ = err_pipe.read_to_string(&mut stderr_text);
+                }
+                let stderr_trimmed = stderr_text.trim().to_string();
+
+                let original_bytes = std::fs::metadata(&raw_path).map(|m| m.len()).unwrap_or(0);
+                if !raw_path.is_file() || original_bytes == 0 {
+                    let _ = std::fs::remove_file(&raw_path);
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                     guard.active_recording = None;
+                    let exit_failed = status.map(|s| !s.success()).unwrap_or(true);
+                    if !stderr_trimmed.is_empty() {
+                        guard
+                            .pending_notices
+                            .push(PluginNotice::error(stderr_trimmed, true));
+                    } else if exit_failed {
+                        guard.pending_notices.push(PluginNotice::error(
+                            "Screen recording failed — check Screen Recording permission",
+                            true,
+                        ));
+                    } else {
+                        guard
+                            .pending_notices
+                            .push(PluginNotice::info("Recording cancelled", true));
+                    }
+                    return;
                 }
 
-                if !raw_path.is_file() {
-                    return;
-                }
-                let original_bytes = std::fs::metadata(&raw_path).map(|m| m.len()).unwrap_or(0);
-                if original_bytes == 0 {
-                    let _ = std::fs::remove_file(&raw_path);
-                    return;
+                // Transition to Processing so the menu bar shows "Saving…" while avconvert runs.
+                {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.active_recording = Some(RecordingPhase::Processing);
                 }
 
                 let (final_file_name, format_label) = compress_video(
@@ -484,6 +627,7 @@ impl ScreenshotsPlugin {
                 let final_bytes = std::fs::metadata(&final_path)
                     .map(|m| m.len())
                     .unwrap_or(original_bytes);
+                let thumbnail_file = generate_video_thumbnail(&final_path, &storage_dir, &id);
 
                 if config.auto_copy {
                     #[cfg(target_os = "macos")]
@@ -502,25 +646,71 @@ impl ScreenshotsPlugin {
                         kind: CaptureKind::Video {
                             duration_secs: elapsed_secs,
                             format: format_label.to_string(),
+                            thumbnail_file,
                         },
                     },
                 );
+
+                let copy_suffix = if config.auto_copy { " · Copied" } else { "" };
+                let size_summary = if let Some(pct) = savings_percent(original_bytes, final_bytes) {
+                    format!("{}, -{pct}%", format_bytes(final_bytes))
+                } else {
+                    format_bytes(final_bytes)
+                };
+
+                {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.active_recording = None;
+                    guard.pending_notices.push(PluginNotice::info(
+                        format!(
+                            "Recording saved ({elapsed_secs}s · {size_summary}){copy_suffix}"
+                        ),
+                        true,
+                    ));
+                }
             });
 
         Ok(format!(
-            "Select area to record (up to {limit_secs}s · run `rec` again to stop)"
+            "Recording {target_label} (up to {limit_secs}s · click ● in menu bar to stop)"
         ))
     }
 
     fn stop_active_recording(&self) -> bool {
-        let pid = {
-            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.active_recording.as_ref().map(|r| r.pid)
+        let stop_info = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            match guard.active_recording.as_mut() {
+                Some(RecordingPhase::Starting {
+                    cancel_requested, ..
+                }) => {
+                    *cancel_requested = true;
+                    return true;
+                }
+                Some(RecordingPhase::Recording {
+                    pid,
+                    stdin,
+                    stopping,
+                    ..
+                }) => {
+                    *stopping = true;
+                    Some((*pid, stdin.take()))
+                }
+                Some(RecordingPhase::Processing) => return true,
+                None => None,
+            }
         };
-        let Some(pid) = pid else {
+
+        let Some((pid, mut stdin)) = stop_info else {
             return false;
         };
-        // `screencapture -v` handles SIGINT gracefully by flushing and finalizing the movie file.
+
+        // macOS `screencapture -v` stops cleanly on stdin input or SIGINT, flushing the movie
+        // header cleanly before exiting.
+        if let Some(ref mut pipe) = stdin {
+            let _ = pipe.write_all(b"\n");
+            let _ = pipe.flush();
+        }
+        drop(stdin);
+
         let _ = Command::new("/bin/kill")
             .args(["-INT", &pid.to_string()])
             .stdin(Stdio::null())
@@ -620,40 +810,54 @@ impl ScreenshotsPlugin {
             CaptureKind::Video {
                 duration_secs,
                 format,
-            } => DetailView::new(
-                format!("Recording · {duration_secs}s"),
-                format!("Saved at {path_str}"),
-            )
-            .metadata(vec![
-                MetadataItem::new("Format", format.clone()),
-                MetadataItem::new("Duration", format!("{duration_secs}s")),
-                MetadataItem::new("Size", size_summary),
-                MetadataItem::new("Compression", entry.compression.label()),
-                MetadataItem::new("Captured", age),
-            ])
-            .actions(vec![
-                Action::direct(
-                    "open-capture",
-                    "Open Recording",
-                    vec![Effect::open_path(path_str), Effect::HideWindow],
-                ),
-                Action::callback(
-                    "copy-file",
-                    "Copy File to Clipboard",
-                    CMD_RECENT,
-                    Some(entry.id.clone()),
-                    None,
-                )
-                .shortcut("⌘C"),
-                Action::callback(
-                    "delete-detail",
-                    "Delete Capture",
-                    CMD_RECENT,
-                    Some(entry.id.clone()),
-                    None,
-                )
-                .destructive(),
-            ]),
+                thumbnail_file,
+            } => {
+                let mut detail = DetailView::new(
+                    format!("Recording · {duration_secs}s"),
+                    if thumbnail_file.is_some() {
+                        String::new()
+                    } else {
+                        format!("Saved at {path_str}")
+                    },
+                );
+                if let Some(thumb) = thumbnail_file {
+                    let thumb_path = Self::capture_path(&storage_dir, thumb);
+                    if thumb_path.is_file() {
+                        detail = detail.image(thumb_path.to_string_lossy().to_string());
+                    }
+                }
+                detail
+                    .metadata(vec![
+                        MetadataItem::new("Format", format.clone()),
+                        MetadataItem::new("Duration", format!("{duration_secs}s")),
+                        MetadataItem::new("Size", size_summary),
+                        MetadataItem::new("Compression", entry.compression.label()),
+                        MetadataItem::new("Captured", age),
+                    ])
+                    .actions(vec![
+                        Action::direct(
+                            "open-capture",
+                            "Open Recording",
+                            vec![Effect::open_path(path_str), Effect::HideWindow],
+                        ),
+                        Action::callback(
+                            "copy-file",
+                            "Copy File to Clipboard",
+                            CMD_RECENT,
+                            Some(entry.id.clone()),
+                            None,
+                        )
+                        .shortcut("⌘C"),
+                        Action::callback(
+                            "delete-detail",
+                            "Delete Capture",
+                            CMD_RECENT,
+                            Some(entry.id.clone()),
+                            None,
+                        )
+                        .destructive(),
+                    ])
+            }
         };
 
         Ok(View::Detail(view))
@@ -686,14 +890,34 @@ impl Plugin for ScreenshotsPlugin {
         let vid_comp = guard.config.video_compression.label();
         let rec_limit = guard.config.record_limit_secs;
 
-        let record_subtitle = if let Some(active) = &guard.active_recording {
-            format!(
-                "Recording ({}s / {}s) · press Enter to stop & compress",
-                active.started_at.elapsed().as_secs(),
-                active.limit_secs
-            )
+        let record_subtitle = match &guard.active_recording {
+            Some(RecordingPhase::Starting {
+                limit_secs,
+                target_label,
+                ..
+            }) => format!("Starting {target_label} recording (up to {limit_secs}s)…"),
+            Some(RecordingPhase::Recording {
+                started_at,
+                limit_secs,
+                stopping: false,
+                target_label,
+                ..
+            }) => format!(
+                "Recording {target_label} ({}s / {}s) · press Enter to stop & save",
+                started_at.elapsed().as_secs().min(*limit_secs),
+                limit_secs
+            ),
+            Some(RecordingPhase::Recording { stopping: true, .. })
+            | Some(RecordingPhase::Processing) => {
+                "Saving & compressing recording…".to_string()
+            }
+            None => format!("Record active display up to {rec_limit}s · Compression: {vid_comp}"),
+        };
+
+        let record_window_subtitle = if guard.active_recording.is_some() {
+            record_subtitle.clone()
         } else {
-            format!("Record screen up to {rec_limit}s · Compression: {vid_comp}")
+            format!("Record frontmost window up to {rec_limit}s · Compression: {vid_comp}")
         };
 
         vec![
@@ -735,6 +959,23 @@ impl Plugin for ScreenshotsPlugin {
                     "capture",
                     "mp4",
                     "rec",
+                ])
+                .argument(ArgumentSpec::optional("duration", "15s, 30s, 60s, stop"))
+                .can_run_without_args(true)
+                .mode(CommandMode::Action),
+            CommandSpec::new(CMD_RECORD_WINDOW, "Record Window")
+                .subtitle(record_window_subtitle)
+                .leader("recw")
+                .icon("video")
+                .keywords([
+                    "record",
+                    "recording",
+                    "window",
+                    "video",
+                    "app",
+                    "screencast",
+                    "mp4",
+                    "recw",
                 ])
                 .argument(ArgumentSpec::optional("duration", "15s, 30s, 60s, stop"))
                 .can_run_without_args(true)
@@ -792,26 +1033,51 @@ impl Plugin for ScreenshotsPlugin {
                 )
                 .hint("Enter to capture"),
             ),
-            CMD_RECORD => {
+            CMD_RECORD | CMD_RECORD_WINDOW => {
                 let raw = args.first().map(|s| s.trim()).unwrap_or("");
+                let mode_title = if command_id == CMD_RECORD_WINDOW {
+                    "Record Window"
+                } else {
+                    "Record Screen"
+                };
+
                 if raw.is_empty() {
                     if let Some(active) = &guard.active_recording {
-                        return Some(
-                            Preview::new(
+                        return Some(match active {
+                            RecordingPhase::Starting { limit_secs, .. } => Preview::new(
+                                format!("Starting recording · up to {limit_secs}s"),
+                                "Cancel before capture begins",
+                                true,
+                            )
+                            .hint("Enter to cancel"),
+                            RecordingPhase::Recording {
+                                started_at,
+                                limit_secs,
+                                stopping: false,
+                                target_label,
+                                ..
+                            } => Preview::new(
                                 format!(
-                                    "Recording · {}s / {}s",
-                                    active.started_at.elapsed().as_secs(),
-                                    active.limit_secs
+                                    "Recording {target_label} · {} / {}",
+                                    format_mm_ss(started_at.elapsed().as_secs().min(*limit_secs)),
+                                    format_mm_ss(*limit_secs),
                                 ),
-                                "Stop now and compress to MP4",
+                                "Stop now and save compressed MP4",
                                 true,
                             )
                             .hint("Enter to stop"),
-                        );
+                            RecordingPhase::Recording { stopping: true, .. }
+                            | RecordingPhase::Processing => Preview::new(
+                                "Saving Recording…",
+                                "Compressing with Apple avconvert",
+                                true,
+                            )
+                            .hint("Working"),
+                        });
                     }
                     return Some(
                         Preview::new(
-                            format!("Record Screen · up to {}s", guard.config.record_limit_secs),
+                            format!("{mode_title} · up to {}s", guard.config.record_limit_secs),
                             format!(
                                 "Compression: {} · {copy_note}",
                                 guard.config.video_compression.label()
@@ -825,7 +1091,7 @@ impl Plugin for ScreenshotsPlugin {
                 match parse_record_duration(raw) {
                     Ok(RecordInput::Stop) => Some(
                         Preview::new(
-                            "Record Screen · Stop",
+                            format!("{mode_title} · Stop"),
                             if guard.active_recording.is_some() {
                                 "Finalize active recording and compress"
                             } else {
@@ -837,7 +1103,7 @@ impl Plugin for ScreenshotsPlugin {
                     ),
                     Ok(RecordInput::DurationSecs(secs)) => Some(
                         Preview::new(
-                            format!("Record Screen · {secs}s"),
+                            format!("{mode_title} · {secs}s"),
                             format!(
                                 "Compression: {} · {copy_note}",
                                 guard.config.video_compression.label()
@@ -846,7 +1112,7 @@ impl Plugin for ScreenshotsPlugin {
                         )
                         .hint("Enter to start"),
                     ),
-                    Err(msg) => Some(Preview::new("Record Screen", msg, false).hint("Max 60s")),
+                    Err(msg) => Some(Preview::new(mode_title, msg, false).hint("Max 60s")),
                 }
             }
             _ => None,
@@ -866,9 +1132,9 @@ impl Plugin for ScreenshotsPlugin {
             }
             CMD_FULLSCREEN => {
                 self.spawn_image_capture(false, ctx)?;
-                Ok(vec![Effect::HideWindow, Effect::hud("Captured full screen")])
+                Ok(vec![Effect::HideWindow])
             }
-            CMD_RECORD => {
+            CMD_RECORD | CMD_RECORD_WINDOW => {
                 self.ensure_initialized(ctx);
                 let raw = args.first().map(|s| s.trim()).unwrap_or("");
                 let (default_limit, is_recording) = {
@@ -879,16 +1145,42 @@ impl Plugin for ScreenshotsPlugin {
                     )
                 };
 
+                let resolve_target = || -> PluginResult<RecordTarget> {
+                    if command_id == CMD_RECORD_WINDOW {
+                        #[cfg(target_os = "macos")]
+                        {
+                            macos_capture::frontmost_window_rect().ok_or_else(|| {
+                                PluginError::Runtime(
+                                    "No visible application window found to record".into(),
+                                )
+                            })
+                        }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            Err(PluginError::Unsupported(
+                                "Window recording requires macOS".into(),
+                            ))
+                        }
+                    } else {
+                        #[cfg(target_os = "macos")]
+                        let display = macos_capture::active_display_index();
+                        #[cfg(not(target_os = "macos"))]
+                        let display = 1;
+                        Ok(RecordTarget::Display(display))
+                    }
+                };
+
                 if raw.is_empty() {
                     if is_recording {
                         self.stop_active_recording();
                         return Ok(vec![
                             Effect::ReloadCommands,
                             Effect::HideWindow,
-                            Effect::hud("Stopping & compressing recording…"),
+                            Effect::hud("Stopping & saving recording…"),
                         ]);
                     }
-                    let msg = self.start_recording(default_limit, ctx)?;
+                    let target = resolve_target()?;
+                    let msg = self.start_recording(default_limit, target, ctx)?;
                     return Ok(vec![
                         Effect::ReloadCommands,
                         Effect::HideWindow,
@@ -900,7 +1192,7 @@ impl Plugin for ScreenshotsPlugin {
                     RecordInput::Stop => {
                         let stopped = self.stop_active_recording();
                         let hud = if stopped {
-                            "Stopping & compressing recording…"
+                            "Stopping & saving recording…"
                         } else {
                             "No active recording"
                         };
@@ -911,7 +1203,8 @@ impl Plugin for ScreenshotsPlugin {
                         ])
                     }
                     RecordInput::DurationSecs(secs) => {
-                        let msg = self.start_recording(secs, ctx)?;
+                        let target = resolve_target()?;
+                        let msg = self.start_recording(secs, target, ctx)?;
                         Ok(vec![
                             Effect::ReloadCommands,
                             Effect::HideWindow,
@@ -966,10 +1259,7 @@ impl Plugin for ScreenshotsPlugin {
                     let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(pos) = guard.entries.iter().position(|e| e.id == id) {
                         let removed = guard.entries.remove(pos);
-                        let _ = std::fs::remove_file(Self::capture_path(
-                            &storage_dir,
-                            &removed.file_name,
-                        ));
+                        Self::remove_entry_files(&storage_dir, &removed);
                         Self::persist_locked(&guard)?;
                     }
                 }
@@ -1134,6 +1424,47 @@ impl Plugin for ScreenshotsPlugin {
     fn on_disabled(&self) {
         self.stop_active_recording();
     }
+
+    fn status_activity(&self) -> Option<StatusActivity> {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match guard.active_recording.as_ref()? {
+            RecordingPhase::Starting { target_label, .. } => Some(StatusActivity {
+                badge: "● 0:00".into(),
+                action_label: format!("Cancel {target_label} Recording"),
+                action_command_id: CMD_RECORD.into(),
+                action_args: vec!["stop".into()],
+            }),
+            RecordingPhase::Recording {
+                started_at,
+                limit_secs,
+                stopping: false,
+                target_label,
+                ..
+            } => {
+                let elapsed = started_at.elapsed().as_secs().min(*limit_secs);
+                let timer = format_mm_ss(elapsed);
+                Some(StatusActivity {
+                    badge: format!("● {timer}"),
+                    action_label: format!("Stop {target_label} Recording ({timer})"),
+                    action_command_id: CMD_RECORD.into(),
+                    action_args: vec!["stop".into()],
+                })
+            }
+            RecordingPhase::Recording { stopping: true, .. } | RecordingPhase::Processing => {
+                Some(StatusActivity {
+                    badge: "Saving…".into(),
+                    action_label: "Saving Recording…".into(),
+                    action_command_id: CMD_RECORD.into(),
+                    action_args: vec!["stop".into()],
+                })
+            }
+        }
+    }
+
+    fn take_notices(&self) -> Vec<PluginNotice> {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut guard.pending_notices)
+    }
 }
 
 fn build_capture_list_item(entry: &CaptureEntry, storage_dir: &Path, now_secs: u64) -> ListItem {
@@ -1208,18 +1539,28 @@ fn build_capture_list_item(entry: &CaptureEntry, storage_dir: &Path, now_secs: u
         CaptureKind::Video {
             duration_secs,
             format,
+            thumbnail_file,
         } => {
             let title = format!("Recording · {duration_secs}s");
             let subtitle = format!("{format} · {}", format_bytes(entry.final_bytes));
             let mut item = ListItem::new(entry.id.clone(), title)
                 .subtitle(subtitle)
-                .icon("video")
                 .keywords([
                     "recording".to_string(),
                     "video".to_string(),
                     format.to_ascii_lowercase(),
                     format!("{duration_secs}s"),
                 ]);
+            if let Some(thumb) = thumbnail_file {
+                let thumb_path = ScreenshotsPlugin::capture_path(storage_dir, thumb);
+                if thumb_path.is_file() {
+                    item = item.thumbnail(thumb_path.to_string_lossy().to_string());
+                } else {
+                    item = item.icon("video");
+                }
+            } else {
+                item = item.icon("video");
+            }
             if let Some(pct) = savings {
                 item = item.accessory(Accessory::Tag(format!("-{pct}%")));
             }
@@ -1308,6 +1649,103 @@ fn compress_image(
         let _ = std::fs::rename(raw_path, &fallback_path);
         (fallback_name, "PNG")
     }
+}
+
+/// Builds valid macOS `/usr/sbin/screencapture` arguments for video recording.
+///
+/// Important: macOS `screencapture` rejects `-i` alongside `-v` (`video not valid with -i`),
+/// so video recording always uses `-v -C -V <secs>` paired with either `-D <display>` or
+/// `-R <x,y,width,height>` (clamped to even dimensions for H.264 compatibility).
+pub fn build_record_args(
+    target: &RecordTarget,
+    limit_secs: u64,
+    show_clicks: bool,
+    output_path: &Path,
+) -> Vec<String> {
+    let mut args = vec![
+        "-v".to_string(),
+        "-C".to_string(),
+        "-V".to_string(),
+        limit_secs.clamp(1, MAX_RECORDING_SECS).to_string(),
+        "-x".to_string(),
+    ];
+    if show_clicks {
+        args.push("-k".to_string());
+    }
+    match target {
+        RecordTarget::Display(display_idx) => {
+            args.push("-D".to_string());
+            args.push((*display_idx).max(1).to_string());
+        }
+        RecordTarget::Rect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            let even_w = (*width).max(64) & !1;
+            let even_h = (*height).max(64) & !1;
+            args.push("-R".to_string());
+            args.push(format!("{x},{y},{even_w},{even_h}"));
+        }
+    }
+    args.push(output_path.to_string_lossy().to_string());
+    args
+}
+
+/// Extracts a lightweight JPEG poster thumbnail from a finished recording via macOS QuickLook
+/// (`/usr/bin/qlmanage`) + `/usr/bin/sips`, returning `None` gracefully if unavailable.
+fn generate_video_thumbnail(video_path: &Path, storage_dir: &Path, id: &str) -> Option<String> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let video_file_name = video_path.file_name()?.to_str()?;
+    let tmp_dir = std::env::temp_dir().join(format!("shortcut-vthumb-{id}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    std::fs::create_dir_all(&tmp_dir).ok()?;
+
+    let ok = Command::new("/usr/bin/qlmanage")
+        .args(["-t", "-s", "640", "-o"])
+        .arg(&tmp_dir)
+        .arg(video_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+
+    let generated_png = tmp_dir.join(format!("{video_file_name}.png"));
+    let result = if ok && generated_png.is_file() {
+        let thumb_name = format!("{id}.thumb.jpg");
+        let thumb_path = storage_dir.join(&thumb_name);
+        let converted = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "jpeg", "-s", "formatOptions", "78"])
+            .arg(&generated_png)
+            .arg("--out")
+            .arg(&thumb_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+            && thumb_path.is_file();
+        if converted {
+            Some(thumb_name)
+        } else {
+            let _ = std::fs::remove_file(&thumb_path);
+            None
+        }
+    } else {
+        None
+    };
+
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    result
+}
+
+fn format_mm_ss(secs: u64) -> String {
+    format!("{}:{:02}", secs / 60, secs % 60)
 }
 
 /// Compresses a raw `.mov` screen recording into a sleek H.264 `.mp4` via Apple's native
@@ -1429,7 +1867,7 @@ mod macos_pasteboard {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{
         NSBitmapImageFileType, NSBitmapImageRep, NSPasteboard, NSPasteboardTypeFileURL,
-        NSPasteboardTypePNG, NSPasteboardTypeString,
+        NSPasteboardTypePNG,
     };
     use objc2_foundation::{NSData, NSDictionary, NSString};
 
@@ -1480,8 +1918,9 @@ mod macos_pasteboard {
         });
     }
 
-    /// Writes a file URL + path string to `NSPasteboard` so `⌘V` pastes the `.mp4` recording
-    /// directly into Slack, Discord, Messages, GitHub, or Finder.
+    /// Writes only `NSPasteboardTypeFileURL` to `NSPasteboard` so `⌘V` attaches the `.mp4`
+    /// recording file cleanly in Slack, Discord, Messages, GitHub, and Finder instead of pasting
+    /// a raw file path string.
     pub fn copy_file_url(path: &Path) {
         let path_str = path.to_string_lossy();
         let file_url = format!("file://{}", percent_encode_file_path(&path_str));
@@ -1489,9 +1928,7 @@ mod macos_pasteboard {
             let pb = NSPasteboard::generalPasteboard();
             pb.clearContents();
             let url_type = unsafe { NSPasteboardTypeFileURL };
-            let str_type = unsafe { NSPasteboardTypeString };
             pb.setString_forType(&NSString::from_str(&file_url), url_type);
-            pb.setString_forType(&NSString::from_str(&path_str), str_type);
         });
     }
 
@@ -1506,6 +1943,257 @@ mod macos_pasteboard {
             }
         }
         out
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos_capture {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::ptr;
+
+    use shortcut_sdk::{PluginError, PluginResult};
+
+    use super::RecordTarget;
+
+    type CFTypeRef = *const c_void;
+    type CFArrayRef = *const c_void;
+    type CFDictionaryRef = *const c_void;
+    type CFStringRef = *const c_void;
+    type CFNumberRef = *const c_void;
+    type CGEventRef = *const c_void;
+    type CGDirectDisplayID = u32;
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    const K_CF_NUMBER_SINT32_TYPE: isize = 3;
+    const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
+    const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGPoint {
+        x: f64,
+        y: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGSize {
+        width: f64,
+        height: f64,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct CGRect {
+        origin: CGPoint,
+        size: CGSize,
+    }
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+        fn CGRequestScreenCaptureAccess() -> bool;
+        fn CGGetActiveDisplayList(
+            max_displays: u32,
+            active_displays: *mut CGDirectDisplayID,
+            display_count: *mut u32,
+        ) -> i32;
+        fn CGDisplayBounds(display: CGDirectDisplayID) -> CGRect;
+        fn CGEventCreate(source: CFTypeRef) -> CGEventRef;
+        fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+        fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFArrayRef;
+        fn CGRectMakeWithDictionaryRepresentation(
+            dict: CFDictionaryRef,
+            rect: *mut CGRect,
+        ) -> bool;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRelease(cf: CFTypeRef);
+        fn CFArrayGetCount(the_array: CFArrayRef) -> isize;
+        fn CFArrayGetValueAtIndex(the_array: CFArrayRef, idx: isize) -> *const c_void;
+        fn CFDictionaryGetValue(the_dict: CFDictionaryRef, key: *const c_void) -> *const c_void;
+        fn CFNumberGetValue(
+            number: CFNumberRef,
+            the_type: isize,
+            value_ptr: *mut c_void,
+        ) -> bool;
+        fn CFStringCreateWithBytes(
+            alloc: CFTypeRef,
+            bytes: *const u8,
+            num_bytes: isize,
+            encoding: u32,
+            is_external_representation: bool,
+        ) -> CFStringRef;
+        fn CFStringGetCString(
+            the_string: CFStringRef,
+            buffer: *mut c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> bool;
+    }
+
+    /// Ensures macOS Screen Recording permission is granted, triggering the OS prompt when absent.
+    pub fn ensure_screen_recording_permission() -> PluginResult<()> {
+        if unsafe { CGPreflightScreenCaptureAccess() } {
+            return Ok(());
+        }
+        unsafe {
+            let _ = CGRequestScreenCaptureAccess();
+        }
+        Err(PluginError::Runtime(
+            "Grant Screen Recording permission in System Settings → Privacy & Security → Screen & System Audio Recording"
+                .into(),
+        ))
+    }
+
+    /// Returns the 1-based `screencapture -D <n>` index for whichever display currently contains
+    /// the mouse pointer, falling back to display 1 (main display).
+    pub fn active_display_index() -> u32 {
+        unsafe {
+            let mut displays = [0 as CGDirectDisplayID; 16];
+            let mut count: u32 = 0;
+            if CGGetActiveDisplayList(displays.len() as u32, displays.as_mut_ptr(), &mut count) != 0
+                || count == 0
+            {
+                return 1;
+            }
+            let event = CGEventCreate(ptr::null());
+            if event.is_null() {
+                return 1;
+            }
+            let cursor = CGEventGetLocation(event);
+            CFRelease(event);
+
+            for (idx, &display_id) in displays[..(count as usize)].iter().enumerate() {
+                let bounds = CGDisplayBounds(display_id);
+                let in_x =
+                    cursor.x >= bounds.origin.x && cursor.x < bounds.origin.x + bounds.size.width;
+                let in_y =
+                    cursor.y >= bounds.origin.y && cursor.y < bounds.origin.y + bounds.size.height;
+                if in_x && in_y {
+                    return (idx as u32) + 1;
+                }
+            }
+            1
+        }
+    }
+
+    /// Finds the topmost visible normal-layer application window (excluding Shortcut itself)
+    /// and returns its even-dimension screen rectangle for `screencapture -v -R x,y,w,h`.
+    pub fn frontmost_window_rect() -> Option<RecordTarget> {
+        unsafe {
+            let list = CGWindowListCopyWindowInfo(
+                K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+                0,
+            );
+            if list.is_null() {
+                return None;
+            }
+
+            let key_layer = cf_string("kCGWindowLayer");
+            let key_pid = cf_string("kCGWindowOwnerPID");
+            let key_owner = cf_string("kCGWindowOwnerName");
+            let key_bounds = cf_string("kCGWindowBounds");
+            let self_pid = std::process::id() as i32;
+
+            let mut found = None;
+            let count = CFArrayGetCount(list);
+            for i in 0..count {
+                let dict = CFArrayGetValueAtIndex(list, i) as CFDictionaryRef;
+                if dict.is_null() {
+                    continue;
+                }
+                if cf_dict_i32(dict, key_layer) != Some(0) {
+                    continue;
+                }
+                if cf_dict_i32(dict, key_pid) == Some(self_pid) {
+                    continue;
+                }
+                let bounds_dict = CFDictionaryGetValue(dict, key_bounds) as CFDictionaryRef;
+                if bounds_dict.is_null() {
+                    continue;
+                }
+                let mut rect = CGRect::default();
+                if !CGRectMakeWithDictionaryRepresentation(bounds_dict, &mut rect) {
+                    continue;
+                }
+                if rect.size.width < 120.0 || rect.size.height < 120.0 {
+                    continue;
+                }
+
+                let owner = cf_dict_string(dict, key_owner)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| "Window".to_string());
+                let width = (rect.size.width.round() as i32).max(64) & !1;
+                let height = (rect.size.height.round() as i32).max(64) & !1;
+                found = Some(RecordTarget::Rect {
+                    x: rect.origin.x.round() as i32,
+                    y: rect.origin.y.round() as i32,
+                    width,
+                    height,
+                    label: owner,
+                });
+                break;
+            }
+
+            CFRelease(key_layer);
+            CFRelease(key_pid);
+            CFRelease(key_owner);
+            CFRelease(key_bounds);
+            CFRelease(list);
+            found
+        }
+    }
+
+    unsafe fn cf_string(s: &str) -> CFStringRef {
+        unsafe {
+            CFStringCreateWithBytes(
+                ptr::null(),
+                s.as_ptr(),
+                s.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+                false,
+            )
+        }
+    }
+
+    unsafe fn cf_dict_i32(dict: CFDictionaryRef, key: CFStringRef) -> Option<i32> {
+        let val = unsafe { CFDictionaryGetValue(dict, key) } as CFNumberRef;
+        if val.is_null() {
+            return None;
+        }
+        let mut out: i32 = 0;
+        let ok = unsafe {
+            CFNumberGetValue(
+                val,
+                K_CF_NUMBER_SINT32_TYPE,
+                (&mut out as *mut i32).cast::<c_void>(),
+            )
+        };
+        ok.then_some(out)
+    }
+
+    unsafe fn cf_dict_string(dict: CFDictionaryRef, key: CFStringRef) -> Option<String> {
+        let val = unsafe { CFDictionaryGetValue(dict, key) } as CFStringRef;
+        if val.is_null() {
+            return None;
+        }
+        let mut buf = [0 as c_char; 256];
+        let ok = unsafe {
+            CFStringGetCString(
+                val,
+                buf.as_mut_ptr(),
+                buf.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+            )
+        };
+        if !ok {
+            return None;
+        }
+        let cstr = unsafe { CStr::from_ptr(buf.as_ptr()) };
+        Some(cstr.to_string_lossy().into_owned())
     }
 }
 
@@ -1610,6 +2298,7 @@ mod tests {
                 kind: CaptureKind::Video {
                     duration_secs: 12,
                     format: "MP4".into(),
+                    thumbnail_file: None,
                 },
             },
         );
@@ -1634,5 +2323,83 @@ mod tests {
             .action(CMD_RECENT, "delete", Some("shot-1"), None, &ctx)
             .unwrap();
         assert!(!img_path.exists());
+    }
+
+    #[test]
+    fn builds_valid_screencapture_video_args_without_interactive_flag() {
+        let out = Path::new("/tmp/rec-1.raw.mov");
+        let display_args = build_record_args(&RecordTarget::Display(2), 30, true, out);
+        assert!(!display_args.iter().any(|a| a == "-i"));
+        assert!(display_args.contains(&"-v".to_string()));
+        assert!(display_args.contains(&"-C".to_string()));
+        assert!(display_args.contains(&"-k".to_string()));
+        assert_eq!(
+            display_args,
+            vec!["-v", "-C", "-V", "30", "-x", "-k", "-D", "2", "/tmp/rec-1.raw.mov"]
+        );
+
+        // Odd window dimensions are clamped down to even values for H.264 encoders.
+        let rect_args = build_record_args(
+            &RecordTarget::Rect {
+                x: 100,
+                y: 80,
+                width: 901,
+                height: 605,
+                label: "Safari".into(),
+            },
+            90, // clamped to MAX_RECORDING_SECS (60)
+            false,
+            out,
+        );
+        assert!(!rect_args.iter().any(|a| a == "-i"));
+        assert!(!rect_args.iter().any(|a| a == "-k"));
+        assert_eq!(
+            rect_args,
+            vec![
+                "-v",
+                "-C",
+                "-V",
+                "60",
+                "-x",
+                "-R",
+                "100,80,900,604",
+                "/tmp/rec-1.raw.mov"
+            ]
+        );
+    }
+
+    #[test]
+    fn status_activity_reflects_recording_phases_and_drains_notices() {
+        let plugin = ScreenshotsPlugin::new();
+        assert!(plugin.status_activity().is_none());
+
+        {
+            let mut guard = plugin.state.lock().unwrap();
+            guard.active_recording = Some(RecordingPhase::Recording {
+                pid: 99999,
+                stdin: None,
+                started_at: Instant::now(),
+                limit_secs: 30,
+                stopping: false,
+                target_label: "Safari".into(),
+            });
+            guard
+                .pending_notices
+                .push(PluginNotice::info("Recording saved", true));
+        }
+
+        let activity = plugin.status_activity().expect("expected active badge");
+        assert!(activity.badge.starts_with("● "));
+        assert!(activity.action_label.contains("Stop Safari Recording"));
+        assert_eq!(activity.action_command_id, CMD_RECORD);
+        assert_eq!(activity.action_args, vec!["stop"]);
+
+        let notices = plugin.take_notices();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].message, "Recording saved");
+        assert!(plugin.take_notices().is_empty());
+
+        // Clear synthetic pid so Drop does not signal an arbitrary process.
+        plugin.state.lock().unwrap().active_recording = None;
     }
 }

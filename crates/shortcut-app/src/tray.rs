@@ -5,6 +5,7 @@ use std::sync::mpsc::Receiver;
 /// Commands emitted from the native menu bar tray menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayCommand {
+    RunActivityAction,
     ToggleLauncher,
     ReloadPlugins,
     OpenSettings,
@@ -43,6 +44,11 @@ mod macos {
         struct TrayMenuTarget;
 
         impl TrayMenuTarget {
+            #[unsafe(method(onActivityAction:))]
+            fn on_activity_action(&self, _sender: Option<&AnyObject>) {
+                send(TrayCommand::RunActivityAction);
+            }
+
             #[unsafe(method(onToggle:))]
             fn on_toggle(&self, _sender: Option<&AnyObject>) {
                 send(TrayCommand::ToggleLauncher);
@@ -80,6 +86,8 @@ mod macos {
     /// Retains the native `NSStatusItem` and Objective-C menu target for the app lifetime.
     pub struct TrayHandle {
         status_item: Retained<NSStatusItem>,
+        activity_item: Retained<NSMenuItem>,
+        activity_sep: Retained<NSMenuItem>,
         toggle_item: Retained<NSMenuItem>,
         update_item: Retained<NSMenuItem>,
         _target: Retained<TrayMenuTarget>,
@@ -109,6 +117,33 @@ mod macos {
                 None => "Check for Updates...".to_string(),
             };
             self.update_item.setTitle(&NSString::from_str(&title));
+        }
+
+        /// Updates the live menu bar status badge and quick-action menu item reported by an active
+        /// background plugin (e.g., an active screen recording timer + one-click stop action).
+        pub fn set_activity(&self, activity: Option<&shortcut_sdk::StatusActivity>) {
+            if let Some(mtm) = MainThreadMarker::new()
+                && let Some(button) = self.status_item.button(mtm)
+            {
+                let title = match activity {
+                    Some(act) if !act.badge.is_empty() => format!(" {}", act.badge),
+                    _ => String::new(),
+                };
+                button.setTitle(&NSString::from_str(&title));
+            }
+
+            match activity {
+                Some(act) => {
+                    self.activity_item
+                        .setTitle(&NSString::from_str(&act.action_label));
+                    self.activity_item.setHidden(false);
+                    self.activity_sep.setHidden(false);
+                }
+                None => {
+                    self.activity_item.setHidden(true);
+                    self.activity_sep.setHidden(true);
+                }
+            }
         }
     }
 
@@ -166,6 +201,19 @@ mod macos {
 
         let menu = NSMenu::new(mtm);
 
+        let activity_item = add_item(
+            &menu,
+            mtm,
+            &target,
+            "Stop Active Task",
+            sel!(onActivityAction:),
+            "",
+        );
+        activity_item.setHidden(true);
+        let activity_sep = NSMenuItem::separatorItem(mtm);
+        activity_sep.setHidden(true);
+        menu.addItem(&activity_sep);
+
         let toggle_title = format!("Toggle Shortcut  ({hotkey_display})");
         let toggle_item = add_item(&menu, mtm, &target, &toggle_title, sel!(onToggle:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
@@ -187,6 +235,8 @@ mod macos {
         Some((
             TrayHandle {
                 status_item,
+                activity_item,
+                activity_sep,
                 toggle_item,
                 update_item,
                 _target: target,
@@ -235,6 +285,7 @@ impl gpui::Global for TrayHandle {}
 impl TrayHandle {
     pub fn update_hotkey_display(&self, _hotkey_display: &str) {}
     pub fn set_update_available(&self, _version: Option<&str>) {}
+    pub fn set_activity(&self, _activity: Option<&shortcut_sdk::StatusActivity>) {}
 }
 
 #[cfg(not(target_os = "macos"))]

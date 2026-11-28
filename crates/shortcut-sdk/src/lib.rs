@@ -76,6 +76,46 @@ impl PluginContext {
     }
 }
 
+/// Optional live background activity reported by a plugin (e.g., an active screen recording
+/// or timer) so the host shell can show a compact menu bar badge and quick action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusActivity {
+    /// Compact label displayed beside the menu bar icon (e.g. `"● 0:12"`).
+    pub badge: String,
+    /// Menu item label shown in the host tray menu (e.g. `"Stop Recording (0:12)"`).
+    pub action_label: String,
+    /// Command ID on the reporting plugin to invoke when the tray action is clicked.
+    pub action_command_id: String,
+    /// Arguments passed to `Plugin::execute` when the tray action is clicked.
+    pub action_args: Vec<String>,
+}
+
+/// Asynchronous completion or error notice emitted by a plugin's background work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginNotice {
+    pub message: String,
+    pub is_error: bool,
+    pub reload_commands: bool,
+}
+
+impl PluginNotice {
+    pub fn info(message: impl Into<String>, reload_commands: bool) -> Self {
+        Self {
+            message: message.into(),
+            is_error: false,
+            reload_commands,
+        }
+    }
+
+    pub fn error(message: impl Into<String>, reload_commands: bool) -> Self {
+        Self {
+            message: message.into(),
+            is_error: true,
+            reload_commands,
+        }
+    }
+}
+
 /// The core plugin contract.
 ///
 /// Plugins never touch the UI framework directly. They declare commands,
@@ -177,4 +217,14 @@ pub trait Plugin: Send + Sync {
     /// Optional lifecycle hook called when the user disables this plugin in Settings.
     /// Plugins holding background resources (e.g. power assertions) should release them here.
     fn on_disabled(&self) {}
+
+    /// Optional live background activity to surface in the host menu bar.
+    fn status_activity(&self) -> Option<StatusActivity> {
+        None
+    }
+
+    /// Drains any pending asynchronous notifications produced by background plugin tasks.
+    fn take_notices(&self) -> Vec<PluginNotice> {
+        Vec::new()
+    }
 }

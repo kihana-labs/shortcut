@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use shortcut_sdk::{
-    CommandSpec, Effect, Plugin, PluginContext, PluginError, PluginMetadata, PluginResult,
-    PluginSettingsSchema, Preview, View,
+    CommandSpec, Effect, Plugin, PluginContext, PluginError, PluginMetadata, PluginNotice,
+    PluginResult, PluginSettingsSchema, Preview, StatusActivity, View,
 };
 
 use crate::matcher::score_command;
@@ -253,5 +253,35 @@ impl PluginRegistry {
         entry
             .plugin
             .action(command_id, action_id, item_id, payload, &ctx)
+    }
+
+    /// Returns the first active background status indicator reported by an enabled plugin,
+    /// paired with the reporting plugin's ID.
+    pub fn active_status_activity(&self) -> Option<(String, StatusActivity)> {
+        for plugin_id in &self.plugin_order {
+            if self.disabled_plugins.contains(plugin_id) {
+                continue;
+            }
+            if let Some(entry) = self.plugins.get(plugin_id)
+                && let Some(activity) = entry.plugin.status_activity()
+            {
+                return Some((plugin_id.clone(), activity));
+            }
+        }
+        None
+    }
+
+    /// Drains asynchronous background notices emitted by all enabled plugins.
+    pub fn drain_notices(&self) -> Vec<PluginNotice> {
+        let mut notices = Vec::new();
+        for plugin_id in &self.plugin_order {
+            if self.disabled_plugins.contains(plugin_id) {
+                continue;
+            }
+            if let Some(entry) = self.plugins.get(plugin_id) {
+                notices.extend(entry.plugin.take_notices());
+            }
+        }
+        notices
     }
 }
