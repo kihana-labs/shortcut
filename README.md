@@ -64,9 +64,9 @@ scripts/
 
 ## Configuration
 
-All user files live in `~/.shortcut/` (override with `SHORTCUT_CONFIG_DIR`):
+All user files live in `~/.kihana/shortcut/` (override with `SHORTCUT_CONFIG_DIR`):
 
-- **`~/.shortcut/settings.json`** — Core settings (auto-created on first launch):
+- **`~/.kihana/shortcut/settings.json`** — Core settings (auto-created on first launch):
   ```json
   {
     "hotkey": "Cmd+Shift+K",
@@ -75,8 +75,11 @@ All user files live in `~/.shortcut/` (override with `SHORTCUT_CONFIG_DIR`):
     "hide_on_blur": true
   }
   ```
-- **`~/.shortcut/quicklinks.json`** — Quicklinks config (seeded with starter shortcuts and editable directly in Settings).
-- **`~/.shortcut/snippets.json`** — Reusable multiline text & AI prompt snippets (seeded with starter prompts and editable directly in Settings).
+- **`~/.kihana/shortcut/quicklinks.json`** — Quicklinks config (seeded with starter shortcuts and editable directly in Settings).
+- **`~/.kihana/shortcut/snippets.json`** — Reusable multiline text & AI prompt snippets (seeded with starter prompts and editable directly in Settings).
+- **`~/.kihana/shortcut/caffeinate.json`**, **`window-manager.json`**, **`clipboard/`**, **`screenshots/`** — Plugin settings and local capture history.
+
+*(Existing `~/.shortcut/` directories are automatically migrated to `~/.kihana/shortcut/` on first launch.)*
 
 Use the native macOS menu bar icon (`⌘`) to **Toggle Shortcut**, **Reload Plugins**, **Open Config Folder**, **Edit Settings**, or **Quit**.
 

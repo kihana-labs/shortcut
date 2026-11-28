@@ -9,6 +9,7 @@ pub enum HostSideEffect {
     CopyToClipboard(String),
     CopyImageToClipboard(String),
     ShowHud(String),
+    ShowWarning(String),
     OpenSettings(Option<String>),
     HideWindow,
 }
@@ -24,6 +25,7 @@ pub fn execute_os_effect(effect: &HostSideEffect) -> Result<(), String> {
         HostSideEffect::CopyToClipboard(text) => copy_to_clipboard(text),
         HostSideEffect::CopyImageToClipboard(_)
         | HostSideEffect::ShowHud(_)
+        | HostSideEffect::ShowWarning(_)
         | HostSideEffect::OpenSettings(_)
         | HostSideEffect::HideWindow => Ok(()),
     }

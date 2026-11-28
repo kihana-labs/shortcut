@@ -607,7 +607,7 @@ impl LauncherSession {
     ) -> Vec<HostSideEffect> {
         match self.registry.execute(plugin_id, command_id, args) {
             Ok(effects) => self.apply_effects(plugin_id, command_id, effects),
-            Err(err) => vec![HostSideEffect::ShowHud(format!("Error: {err}"))],
+            Err(err) => vec![HostSideEffect::ShowWarning(err.message().to_string())],
         }
     }
 
@@ -637,7 +637,7 @@ impl LauncherSession {
                     payload.as_deref(),
                 ) {
                     Ok(effects) => self.apply_effects(&plugin_id, &cb_command, effects),
-                    Err(err) => vec![HostSideEffect::ShowHud(format!("Error: {err}"))],
+                    Err(err) => vec![HostSideEffect::ShowWarning(err.message().to_string())],
                 }
             }
         }

@@ -14,7 +14,10 @@ impl CoreConfig {
         Self { config_dir }
     }
 
-    /// Resolves `~/.shortcut` (or `SHORTCUT_CONFIG_DIR` if set).
+    /// Resolves `~/.kihana/shortcut` (or `SHORTCUT_CONFIG_DIR` if set).
+    ///
+    /// If the legacy `~/.shortcut` directory exists and `~/.kihana/shortcut` does not yet exist,
+    /// transparently migrates it on first run so existing user config and history are preserved.
     pub fn default_location() -> Self {
         if let Ok(custom) = std::env::var("SHORTCUT_CONFIG_DIR")
             && !custom.trim().is_empty()
@@ -24,10 +27,12 @@ impl CoreConfig {
             };
         }
 
-        let base = dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".shortcut");
-        Self { config_dir: base }
+        let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let target = home.join(".kihana").join("shortcut");
+        let legacy = home.join(".shortcut");
+        migrate_legacy_dir(&legacy, &target);
+
+        Self { config_dir: target }
     }
 
     pub fn ensure_exists(&self) -> std::io::Result<()> {
@@ -51,7 +56,7 @@ impl CoreConfig {
     }
 }
 
-/// Appearance mode persisted in `~/.shortcut/settings.json`.
+/// Appearance mode persisted in `~/.kihana/shortcut/settings.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeMode {
@@ -115,7 +120,7 @@ impl ThemePalette {
     }
 }
 
-/// User-configurable core settings persisted at `~/.shortcut/settings.json`.
+/// User-configurable core settings persisted at `~/.kihana/shortcut/settings.json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -200,9 +205,40 @@ impl Settings {
     }
 }
 
+fn migrate_legacy_dir(legacy: &Path, target: &Path) {
+    if target.exists() || !legacy.is_dir() {
+        return;
+    }
+    if let Some(parent) = target.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let _ = std::fs::rename(legacy, target);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrates_legacy_config_dir_when_target_missing() {
+        let root = std::env::temp_dir().join(format!(
+            "shortcut-migrate-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let legacy = root.join(".shortcut");
+        let target = root.join(".kihana").join("shortcut");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::write(legacy.join("settings.json"), r#"{"hotkey":"Alt+Space"}"#).unwrap();
+
+        migrate_legacy_dir(&legacy, &target);
+
+        assert!(!legacy.exists());
+        assert!(target.join("settings.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn settings_roundtrip_and_clamps() {

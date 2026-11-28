@@ -31,6 +31,7 @@ pub const CANVAS_WIDTH: f32 = LAUNCHER_WIDTH + SHADOW_PAD_X * 2.0;
 pub const CANVAS_HEIGHT: f32 = MAX_CARD_HEIGHT + SHADOW_PAD_TOP + SHADOW_PAD_BOTTOM;
 
 const PREVIEW_BAR_HEIGHT: f32 = 46.0;
+const NOTICE_BANNER_HEIGHT: f32 = 36.0;
 const ROW_HEIGHT: f32 = 46.0;
 const LIST_PAD_Y: f32 = 8.0;
 const FOOTER_HEIGHT: f32 = 38.0;
@@ -48,6 +49,11 @@ pub struct PluginDetail {
     pub enabled: bool,
     pub commands: Vec<CommandSpec>,
     pub settings_schema: Option<PluginSettingsSchema>,
+}
+
+struct InlineNotice {
+    message: String,
+    is_warning: bool,
 }
 
 /// Minimalist adaptive GPUI-CE view backed by `shortcut_core::LauncherSession`.
@@ -69,7 +75,7 @@ pub struct LauncherView {
     height_anim_start: Option<Instant>,
     // Snappy entrance animation when toggled open
     entrance_start: Option<Instant>,
-    hud_message: Option<String>,
+    hud_notice: Option<InlineNotice>,
     hud_generation: u64,
     _subscriptions: Vec<Subscription>,
 }
@@ -117,7 +123,7 @@ impl LauncherView {
             height_current: COMPACT_HEIGHT,
             height_anim_start: None,
             entrance_start: Some(Instant::now()),
-            hud_message: None,
+            hud_notice: None,
             hud_generation: 0,
             _subscriptions: vec![activation_sub, appearance_sub],
         };
@@ -138,6 +144,7 @@ impl LauncherView {
                 return;
             }
             let text = state.as_str().to_string();
+            this.hud_notice = None;
             this.session.set_input(text);
             this.sync_scroll();
             this.sync_window_height(window, cx);
@@ -258,7 +265,8 @@ impl LauncherView {
         crate::settings_view::notify_settings_plugins_changed(self.plugin_details(), cx);
         let message = "Plugins reloaded".to_string();
         if crate::platform::is_launcher_visible(window) {
-            self.show_inline_hud(message, cx);
+            self.show_inline_notice(message, false, cx);
+            self.sync_window_height(window, cx);
         } else {
             crate::hud::show_floating_hud(message, cx);
         }
@@ -287,6 +295,7 @@ impl LauncherView {
     /// Hides the floating launcher panel cleanly and returns focus to the previous app.
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.session.reset();
+        self.hud_notice = None;
         self.reset_input(window, cx);
         self.snap_height(COMPACT_HEIGHT);
         self.entrance_start = None;
@@ -334,17 +343,23 @@ impl LauncherView {
 
     fn desired_height(&self) -> f32 {
         let max_rows = self.max_rows();
+        let notice_h = if self.hud_notice.is_some() {
+            NOTICE_BANNER_HEIGHT
+        } else {
+            0.0
+        };
+
         if !self.session.should_expand() {
-            return COMPACT_HEIGHT;
+            return COMPACT_HEIGHT + notice_h;
         }
 
         if let Some(frame) = self.session.current_view() {
             return match &frame.view {
-                View::Detail(_) => DETAIL_HEIGHT,
+                View::Detail(_) => DETAIL_HEIGHT + notice_h,
                 View::List(_) => {
                     let count = frame.filtered_items().len().clamp(1, max_rows);
                     let list_h = 1.0 + LIST_PAD_Y * 2.0 + (count as f32) * ROW_HEIGHT;
-                    let base = COMPACT_HEIGHT + list_h + FOOTER_HEIGHT + 2.0;
+                    let base = COMPACT_HEIGHT + notice_h + list_h + FOOTER_HEIGHT + 2.0;
                     if self.session.action_panel().is_some() {
                         base.max(260.0)
                     } else {
@@ -355,18 +370,24 @@ impl LauncherView {
         }
 
         if self.session.active_command().is_some() {
-            return COMPACT_HEIGHT + PREVIEW_BAR_HEIGHT + 2.0;
+            return COMPACT_HEIGHT + notice_h + PREVIEW_BAR_HEIGHT + 2.0;
         }
 
         let matches = self.session.visible_root_matches();
         if matches.is_empty() {
-            return COMPACT_HEIGHT + 58.0;
+            return COMPACT_HEIGHT + notice_h + 58.0;
         }
 
         let rows = matches.len().min(max_rows);
-        // Exact vertical budget: input (58) + list divider (1) + list padding (16)
-        // + rows (N * 44) + footer (34) + outer border (2).
-        COMPACT_HEIGHT + 1.0 + LIST_PAD_Y * 2.0 + (rows as f32) * ROW_HEIGHT + FOOTER_HEIGHT + 2.0
+        // Exact vertical budget: input (60) + optional notice (36) + list divider (1)
+        // + list padding (16) + rows (N * 46) + footer (38) + outer border (2).
+        COMPACT_HEIGHT
+            + notice_h
+            + 1.0
+            + LIST_PAD_Y * 2.0
+            + (rows as f32) * ROW_HEIGHT
+            + FOOTER_HEIGHT
+            + 2.0
     }
 
     fn snap_height(&mut self, height: f32) {
@@ -446,7 +467,7 @@ impl LauncherView {
                         if will_hide {
                             floating_hud = Some(err);
                         } else {
-                            self.show_inline_hud(err, cx);
+                            self.show_inline_notice(err, true, cx);
                         }
                     }
                 }
@@ -465,7 +486,7 @@ impl LauncherView {
                         if will_hide {
                             floating_hud = Some(msg);
                         } else {
-                            self.show_inline_hud(msg, cx);
+                            self.show_inline_notice(msg, true, cx);
                         }
                     }
                 },
@@ -473,7 +494,14 @@ impl LauncherView {
                     if will_hide {
                         floating_hud = Some(message);
                     } else {
-                        self.show_inline_hud(message, cx);
+                        self.show_inline_notice(message, false, cx);
+                    }
+                }
+                HostSideEffect::ShowWarning(message) => {
+                    if will_hide {
+                        floating_hud = Some(message);
+                    } else {
+                        self.show_inline_notice(message, true, cx);
                     }
                 }
                 HostSideEffect::OpenSettings(plugin_id) => {
@@ -505,19 +533,32 @@ impl LauncherView {
         }
     }
 
-    fn show_inline_hud(&mut self, message: String, cx: &mut Context<Self>) {
+    fn show_inline_notice(&mut self, message: String, is_warning: bool, cx: &mut Context<Self>) {
         self.hud_generation = self.hud_generation.wrapping_add(1);
         let generation = self.hud_generation;
-        self.hud_message = Some(message);
+        self.hud_notice = Some(InlineNotice {
+            message,
+            is_warning,
+        });
         cx.notify();
 
+        let timeout = if is_warning {
+            Duration::from_millis(4500)
+        } else {
+            Duration::from_millis(2200)
+        };
+
         cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(2200))
-                .await;
+            cx.background_executor().timer(timeout).await;
             let _ = this.update(cx, |view, cx| {
                 if view.hud_generation == generation {
-                    view.hud_message = None;
+                    view.hud_notice = None;
+                    let target = view.desired_height().clamp(COMPACT_HEIGHT, MAX_CARD_HEIGHT);
+                    if (target - view.height_target).abs() >= 0.5 {
+                        view.height_from = view.height_current;
+                        view.height_target = target;
+                        view.height_anim_start = Some(Instant::now());
+                    }
                     cx.notify();
                 }
             });
@@ -874,29 +915,92 @@ impl LauncherView {
             }
         }
 
-        if let Some(hud) = &self.hud_message {
-            bar = bar.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .px_2p5()
-                    .py_1()
-                    .rounded_full()
-                    .bg(t.ready_track)
-                    .border_1()
-                    .border_color(t.ready_border)
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.ready)
-                    .child(div().size(px(5.0)).rounded_full().bg(t.ready))
-                    .child(hud.clone()),
-            );
-        } else if !self.session.should_expand() {
+        if !self.session.should_expand() {
             bar = bar.child(ui::kbd(self.hotkey_display.clone(), t));
         }
 
         bar
+    }
+
+    fn render_notice_banner(&self, is_bottom: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let notice = self.hud_notice.as_ref()?;
+        let t = self.theme;
+        let dot_color = if notice.is_warning {
+            t.pending
+        } else {
+            t.ready
+        };
+        let bg_color = if notice.is_warning {
+            t.destructive_hover
+        } else {
+            t.table_header
+        };
+        let text_color = if notice.is_warning {
+            t.text
+        } else {
+            t.text_muted
+        };
+
+        Some(
+            div()
+                .id("inline-notice-banner")
+                .h(px(NOTICE_BANNER_HEIGHT))
+                .min_h(px(NOTICE_BANNER_HEIGHT))
+                .flex_shrink_0()
+                .w_full()
+                .px_4()
+                .when(is_bottom, |d| d.rounded_b(px(19.0)))
+                .bg(bg_color)
+                .border_t_1()
+                .border_color(t.divider)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2p5()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .flex_1()
+                        .child(
+                            div()
+                                .size(px(6.0))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(dot_color),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(text_color)
+                                .truncate()
+                                .min_w_0()
+                                .child(notice.message.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("dismiss-inline-notice")
+                        .flex_shrink_0()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(px(5.0))
+                        .text_size(px(11.0))
+                        .text_color(t.text_subtle)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(t.row_hover).text_color(t.text))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.hud_notice = None;
+                            this.sync_window_height(window, cx);
+                            cx.notify();
+                        }))
+                        .child("✕"),
+                )
+                .into_any_element(),
+        )
     }
 
     fn render_preview_strip(&self) -> Option<AnyElement> {
@@ -1691,6 +1795,12 @@ impl Render for LauncherView {
             }))
             .capture_key_down(cx.listener(Self::on_key_down))
             .child(self.render_input_bar(cx));
+
+        let has_expanded_body =
+            self.session.current_view().is_some() || self.session.should_expand();
+        if let Some(banner) = self.render_notice_banner(!has_expanded_body, cx) {
+            card = card.child(banner);
+        }
 
         if let Some(plugin_body) = self.render_plugin_view(cx) {
             card = card.child(

@@ -227,7 +227,7 @@ pub fn frontmost_target_window() -> PluginResult<TargetWindow> {
     if !is_accessibility_trusted() {
         let _ = prompt_accessibility_permission();
         return Err(PluginError::Runtime(
-            "Grant Accessibility permission to Shortcut in System Settings → Privacy & Security → Accessibility".into(),
+            "Accessibility access needed — enable Shortcut in System Settings → Privacy & Security → Accessibility".into(),
         ));
     }
 

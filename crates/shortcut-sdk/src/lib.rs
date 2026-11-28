@@ -32,6 +32,18 @@ pub enum PluginError {
     Runtime(String),
 }
 
+impl PluginError {
+    /// Returns the human-readable error message without the variant prefix.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotFound(msg)
+            | Self::InvalidInput(msg)
+            | Self::Unsupported(msg)
+            | Self::Runtime(msg) => msg,
+        }
+    }
+}
+
 impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -48,9 +60,9 @@ impl std::error::Error for PluginError {}
 /// Runtime context supplied by the core to every plugin invocation.
 #[derive(Debug, Clone)]
 pub struct PluginContext {
-    /// Root configuration directory (e.g. `~/.shortcut`).
+    /// Root configuration directory (e.g. `~/.kihana/shortcut`).
     pub config_dir: PathBuf,
-    /// Plugin-specific data directory (e.g. `~/.shortcut/plugins/<plugin-id>`).
+    /// Plugin-specific data directory (e.g. `~/.kihana/shortcut/plugins/<plugin-id>`).
     pub plugin_data_dir: PathBuf,
 }
 
