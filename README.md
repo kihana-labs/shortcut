@@ -2,6 +2,24 @@
 
 A minimalist, GPU-accelerated macOS command launcher built with [gpui-ce](https://github.com/gpui-ce/gpui-ce) — combining instant two-keystroke leader keys and inline argument chips with a lean, declarative plugin architecture.
 
+## Install
+
+Download the latest Apple Silicon release from [GitHub Releases](https://github.com/kihana-labs/shortcut/releases):
+
+1. Open `Shortcut-<version>-arm64.dmg` (or unzip `Shortcut-<version>-arm64.zip`) and drag **Shortcut.app** into `/Applications`.
+2. Because releases are currently ad-hoc signed (no Apple Developer notarization yet), clear macOS Gatekeeper quarantine once before first launch:
+   ```bash
+   xattr -cr /Applications/Shortcut.app
+   ```
+3. Launch **Shortcut** — it runs quietly in the macOS menu bar and opens with `⌘⇧K`.
+
+### macOS Permissions
+
+Shortcut only requests permissions for the plugins that need them:
+
+- **Accessibility** (*System Settings → Privacy & Security → Accessibility*) — required by **Window Management** (`wl`, `wr`, `wm`, `win`, etc.) to move and resize other apps' windows. You can trigger the macOS prompt directly from **Settings → Plugins → Window Management**.
+- **Screen Recording** (*System Settings → Privacy & Security → Screen & System Audio Recording*) — required by **Screenshots** (`ss`, `ssf`, `rec`) to capture windows, areas, and screen recordings.
+
 ## Philosophy
 
 - **Super-lean core**: Owns only native macOS windowing (`NSPanel` + Menu Bar Tray), keyboard ergonomics, fuzzy/leader-key routing, inline argument chips, and declarative view rendering. Zero built-in domain logic.
@@ -74,6 +92,9 @@ cargo run -p shortcut-app
 # Build a standalone macOS Shortcut.app bundle (dist/Shortcut.app)
 ./scripts/bundle-macos.sh
 open dist/Shortcut.app
+
+# Build & package release artifacts (.dmg, .zip, SHA256SUMS.txt)
+./scripts/bundle-macos.sh --package
 ```
 
 ## Contributing a Plugin (PR Workflow)
