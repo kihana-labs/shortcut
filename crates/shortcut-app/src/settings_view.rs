@@ -293,6 +293,7 @@ struct GeneralFocusHandles {
     max_results: FocusHandle,
     script_timeout: FocusHandle,
     copy_path: FocusHandle,
+    open_folder: FocusHandle,
     check_updates: FocusHandle,
     ring: FocusRing,
     _subs: Vec<Subscription>,
@@ -307,7 +308,8 @@ impl GeneralFocusHandles {
         let max_results = cx.focus_handle().tab_stop(true).tab_index(4);
         let script_timeout = cx.focus_handle().tab_stop(true).tab_index(5);
         let copy_path = cx.focus_handle().tab_stop(true).tab_index(6);
-        let check_updates = cx.focus_handle().tab_stop(true).tab_index(7);
+        let open_folder = cx.focus_handle().tab_stop(true).tab_index(7);
+        let check_updates = cx.focus_handle().tab_stop(true).tab_index(8);
         let ring = FocusRing::new(vec![
             record_hotkey.clone(),
             theme_mode.clone(),
@@ -316,6 +318,7 @@ impl GeneralFocusHandles {
             max_results.clone(),
             script_timeout.clone(),
             copy_path.clone(),
+            open_folder.clone(),
             check_updates.clone(),
         ]);
         let subs = ring.observe_focus(window, cx);
@@ -327,6 +330,7 @@ impl GeneralFocusHandles {
             max_results,
             script_timeout,
             copy_path,
+            open_folder,
             check_updates,
             ring,
             _subs: subs,
@@ -1068,6 +1072,21 @@ impl SettingsView {
                 cx.stop_propagation();
                 return;
             }
+            if self.general_focus.open_folder.is_focused(window)
+                && matches!(key, "enter" | "space")
+            {
+                let config_dir = Self::config_dir_string(cx);
+                let _ = std::fs::create_dir_all(&config_dir);
+                if let Err(err) =
+                    shortcut_core::execute_os_effect(&HostSideEffect::OpenPath(config_dir))
+                {
+                    self.status_notice = Some((err, false));
+                    cx.notify();
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             if self.general_focus.check_updates.is_focused(window)
                 && matches!(key, "enter" | "space")
             {
@@ -1221,8 +1240,10 @@ impl SettingsView {
         let results_focused = self.general_focus.max_results.is_focused(window);
         let timeout_focused = self.general_focus.script_timeout.is_focused(window);
         let copy_focused = self.general_focus.copy_path.is_focused(window);
+        let open_folder_focused = self.general_focus.open_folder.is_focused(window);
         let update_focused = self.general_focus.check_updates.is_focused(window);
         let update_state = Self::current_update_state(cx);
+        let config_dir_for_open = config_dir.clone();
 
         let active_theme_idx = ThemeMode::ALL.iter().position(|m| *m == settings.theme);
         let theme_options: Vec<ui::SegmentOption> = ThemeMode::ALL
@@ -1922,42 +1943,103 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .id("copy-config-path")
-                                            .track_focus(&self.general_focus.copy_path)
                                             .flex_shrink_0()
-                                            .px_2p5()
-                                            .py_1p5()
-                                            .rounded(px(7.0))
-                                            .bg(t.chip_bg)
-                                            .border_1()
-                                            .border_color(if copy_focused {
-                                                t.focus_border
-                                            } else {
-                                                t.chip_border
-                                            })
-                                            .when(copy_focused, move |d| {
-                                                d.shadow(t.focus_halo_shadow())
-                                            })
-                                            .text_xs()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(t.text_muted)
-                                            .cursor_pointer()
-                                            .hover(move |s| {
-                                                s.bg(t.row_selected).text_color(t.text)
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.write_to_clipboard(
-                                                    gpui::ClipboardItem::new_string(
-                                                        config_dir.clone(),
-                                                    ),
-                                                );
-                                                this.status_notice = Some((
-                                                    "Copied storage path to clipboard".into(),
-                                                    true,
-                                                ));
-                                                cx.notify();
-                                            }))
-                                            .child("Copy Path"),
+                                            .flex()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(
+                                                div()
+                                                    .id("copy-config-path")
+                                                    .track_focus(&self.general_focus.copy_path)
+                                                    .px_2p5()
+                                                    .py_1p5()
+                                                    .rounded(px(7.0))
+                                                    .bg(t.chip_bg)
+                                                    .border_1()
+                                                    .border_color(if copy_focused {
+                                                        t.focus_border
+                                                    } else {
+                                                        t.chip_border
+                                                    })
+                                                    .when(copy_focused, move |d| {
+                                                        d.shadow(t.focus_halo_shadow())
+                                                    })
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(t.text_muted)
+                                                    .cursor_pointer()
+                                                    .hover(move |s| {
+                                                        s.bg(t.row_selected).text_color(t.text)
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            cx.write_to_clipboard(
+                                                                gpui::ClipboardItem::new_string(
+                                                                    config_dir.clone(),
+                                                                ),
+                                                            );
+                                                            this.status_notice = Some((
+                                                                "Copied storage path to clipboard"
+                                                                    .into(),
+                                                                true,
+                                                            ));
+                                                            cx.notify();
+                                                        },
+                                                    ))
+                                                    .child("Copy Path"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id("open-config-folder")
+                                                    .track_focus(&self.general_focus.open_folder)
+                                                    .px_2p5()
+                                                    .py_1p5()
+                                                    .rounded(px(7.0))
+                                                    .bg(t.chip_bg)
+                                                    .border_1()
+                                                    .border_color(if open_folder_focused {
+                                                        t.focus_border
+                                                    } else {
+                                                        t.chip_border
+                                                    })
+                                                    .when(open_folder_focused, move |d| {
+                                                        d.shadow(t.focus_halo_shadow())
+                                                    })
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap_1p5()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(t.text_muted)
+                                                    .cursor_pointer()
+                                                    .hover(move |s| {
+                                                        s.bg(t.row_selected).text_color(t.text)
+                                                    })
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            let _ = std::fs::create_dir_all(
+                                                                &config_dir_for_open,
+                                                            );
+                                                            if let Err(err) =
+                                                                shortcut_core::execute_os_effect(
+                                                                    &HostSideEffect::OpenPath(
+                                                                        config_dir_for_open.clone(),
+                                                                    ),
+                                                                )
+                                                            {
+                                                                this.status_notice =
+                                                                    Some((err, false));
+                                                                cx.notify();
+                                                            }
+                                                        },
+                                                    ))
+                                                    .child("Open in Finder")
+                                                    .child(icons::render_vector(
+                                                        VectorIcon::ArrowUpRight,
+                                                        11.0,
+                                                        t.text_subtle,
+                                                    )),
+                                            ),
                                     ),
                             ),
                     )

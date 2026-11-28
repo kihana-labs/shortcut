@@ -217,7 +217,7 @@ mod macos {
         let toggle_title = format!("Toggle Shortcut  ({hotkey_display})");
         let toggle_item = add_item(&menu, mtm, &target, &toggle_title, sel!(onToggle:), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        add_item(&menu, mtm, &target, "Settings...", sel!(onOpenSettings:), ",");
+        add_item(&menu, mtm, &target, "Settings...", sel!(onOpenSettings:), "");
         let update_item = add_item(
             &menu,
             mtm,
