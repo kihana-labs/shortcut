@@ -45,7 +45,7 @@ if [[ "${ARCH}" == "aarch64" ]]; then
 fi
 
 echo "Building release binary (${APP_NAME} v${VERSION} · ${ARCH})..."
-cargo build --release -p shortcut-app --manifest-path "${ROOT_DIR}/Cargo.toml" "${CARGO_FLAGS[@]}"
+cargo build --release -p shortcut-app --manifest-path "${ROOT_DIR}/Cargo.toml" ${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}
 
 echo "Assembling ${BUNDLE_DIR}..."
 rm -rf "${BUNDLE_DIR}"
