@@ -63,9 +63,22 @@ cp "${ROOT_DIR}/crates/shortcut-app/Info.plist" "${CONTENTS_DIR}/Info.plist"
 cp "${ROOT_DIR}/assets/AppIcon.icns" "${RESOURCES_DIR}/AppIcon.icns"
 
 if command -v codesign >/dev/null 2>&1; then
-    SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+    DEFAULT_CERT="Kihana Shortcut Signing"
+    if [[ -n "${CODESIGN_IDENTITY:-}" ]]; then
+        SIGN_IDENTITY="${CODESIGN_IDENTITY}"
+    elif security find-identity -p codesigning 2>/dev/null | grep -Fq "\"${DEFAULT_CERT}\""; then
+        SIGN_IDENTITY="${DEFAULT_CERT}"
+    else
+        SIGN_IDENTITY="-"
+    fi
+
     echo "Signing ${BUNDLE_DIR} (${SIGN_IDENTITY})..."
-    codesign --force --deep --sign "${SIGN_IDENTITY}" "${BUNDLE_DIR}"
+    CODESIGN_ARGS=(--force --deep --sign "${SIGN_IDENTITY}")
+    # Enable Hardened Runtime + secure timestamp automatically for Apple Developer ID certs.
+    if [[ "${SIGN_IDENTITY}" == Developer\ ID\ Application:* ]]; then
+        CODESIGN_ARGS+=(--options runtime --timestamp)
+    fi
+    codesign "${CODESIGN_ARGS[@]}" "${BUNDLE_DIR}"
 fi
 
 echo "Built app bundle: ${BUNDLE_DIR}"
