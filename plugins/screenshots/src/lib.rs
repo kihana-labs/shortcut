@@ -373,8 +373,12 @@ impl ScreenshotsPlugin {
                 "Screenshots require macOS (/usr/sbin/screencapture)".into(),
             ));
         }
+        // Interactive `screencapture -i` runs via Apple's system UI and does not require the
+        // parent app to hold Screen Recording permission; non-interactive fullscreen capture does.
         #[cfg(target_os = "macos")]
-        macos_capture::ensure_screen_recording_permission()?;
+        if !interactive {
+            macos_capture::ensure_screen_recording_permission()?;
+        }
 
         let storage_dir = self.ensure_initialized(ctx);
         let config = {
@@ -2043,8 +2047,7 @@ mod macos_capture {
             let _ = CGRequestScreenCaptureAccess();
         }
         Err(PluginError::Runtime(
-            "Grant Screen Recording permission in System Settings → Privacy & Security → Screen & System Audio Recording"
-                .into(),
+            "Grant Screen Recording access in System Settings → Privacy & Security".into(),
         ))
     }
 
