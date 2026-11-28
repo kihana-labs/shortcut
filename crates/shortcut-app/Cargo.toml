@@ -1,0 +1,31 @@
+[package]
+name = "shortcut-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimalist GPUI-CE command launcher powered entirely by curated plugins"
+
+[[bin]]
+name = "shortcut"
+path = "src/main.rs"
+
+[dependencies]
+shortcut-sdk.workspace = true
+shortcut-core.workspace = true
+plugin-quicklinks.workspace = true
+plugin-snippets.workspace = true
+plugin-caffeinate.workspace = true
+plugin-clipboard.workspace = true
+plugin-screenshots.workspace = true
+plugin-window-manager.workspace = true
+
+gpui.workspace = true
+gpui_platform.workspace = true
+gpui_ce_elements.workspace = true
+global-hotkey.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+raw-window-handle.workspace = true

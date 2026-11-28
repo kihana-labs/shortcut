@@ -1,0 +1,12 @@
+[package]
+name = "shortcut-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lean, UI-agnostic plugin runtime and session engine for shortcut"
+
+[dependencies]
+shortcut-sdk.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true

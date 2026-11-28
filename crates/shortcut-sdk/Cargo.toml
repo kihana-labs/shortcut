@@ -1,0 +1,9 @@
+[package]
+name = "shortcut-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-UI plugin SDK and wire protocol for shortcut"
+
+[dependencies]
+serde.workspace = true

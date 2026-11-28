@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/shortcut-sdk",
+    "crates/shortcut-core",
+    "crates/shortcut-app",
+    "plugins/quicklinks",
+    "plugins/snippets",
+    "plugins/caffeinate",
+    "plugins/clipboard",
+    "plugins/screenshots",
+    "plugins/window-manager",
+]
+default-members = ["crates/shortcut-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+shortcut-sdk = { path = "crates/shortcut-sdk" }
+shortcut-core = { path = "crates/shortcut-core" }
+plugin-quicklinks = { path = "plugins/quicklinks" }
+plugin-snippets = { path = "plugins/snippets" }
+plugin-caffeinate = { path = "plugins/caffeinate" }
+plugin-clipboard = { path = "plugins/clipboard" }
+plugin-screenshots = { path = "plugins/screenshots" }
+plugin-window-manager = { path = "plugins/window-manager" }
+
+gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }
+gpui_ce_elements = "0.3.0"
+global-hotkey = "0.10.0"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSButton",
+    "NSColor",
+    "NSControl",
+    "NSEvent",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSPasteboard",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusBarButton",
+    "NSStatusItem",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-foundation = { version = "0.3", features = [
+    "NSArray",
+    "NSData",
+    "NSDictionary",
+    "NSGeometry",
+    "NSObject",
+    "NSString",
+] }
+raw-window-handle = "0.6"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+dirs = "6.0"

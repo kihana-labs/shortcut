@@ -1,0 +1,9 @@
+{
+  "id": "utilities",
+  "name": "Utilities",
+  "description": "Everyday developer utilities: UUID, Base64, URL encoding, SHA-256 & timestamps",
+  "version": "0.1.0",
+  "author": "shortcut",
+  "command": "python3",
+  "args": ["run.py"]
+}
