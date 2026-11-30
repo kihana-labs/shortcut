@@ -14,12 +14,31 @@ mod macos {
     use objc2::rc::Retained;
     use objc2_app_kit::{
         NSColor, NSEvent, NSScreen, NSView, NSWindow, NSWindowCollectionBehavior,
+        NSWindowStyleMask,
     };
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     const LAUNCHER_WINDOW_LEVEL: isize = 25; // NSMainMenuWindowLevel (24) + 1
     const HUD_WINDOW_LEVEL: isize = 26;
+
+    /// Strips `NSWindowStyleMask::Titled` (added by `gpui_ce_macos` even when `titlebar(None)` is
+    /// requested) so macOS Sequoia/Tahoe does not paint an `NSThemeFrame` translucent rounded
+    /// backing rectangle across the full transparent canvas.
+    fn make_borderless_panel(ns_window: &NSWindow) {
+        let target_mask = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+        if ns_window.styleMask() != target_mask {
+            let prev_responder = ns_window.firstResponder();
+            ns_window.setStyleMask(target_mask);
+            if let Some(responder) = prev_responder {
+                let _ = ns_window.makeFirstResponder(Some(&responder));
+            }
+        }
+        ns_window.setOpaque(false);
+        ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
+        ns_window.setHasShadow(false);
+        ns_window.invalidateShadow();
+    }
 
     /// Resolves the exact native `NSWindow` backing a specific `gpui::Window`.
     fn ns_window_from_gpui(window: &Window) -> Option<Retained<NSWindow>> {
@@ -63,9 +82,7 @@ mod macos {
                         | NSWindowCollectionBehavior::MoveToActiveSpace
                         | NSWindowCollectionBehavior::FullScreenAuxiliary,
                 );
-                ns_window.setOpaque(false);
-                ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
-                ns_window.setHasShadow(false);
+                make_borderless_panel(&ns_window);
 
                 if let Some(mtm) = MainThreadMarker::new()
                     && let Some(screen) = screen_with_cursor(mtm)
@@ -100,9 +117,7 @@ mod macos {
                         | NSWindowCollectionBehavior::MoveToActiveSpace
                         | NSWindowCollectionBehavior::FullScreenAuxiliary,
                 );
-                hud.setOpaque(false);
-                hud.setBackgroundColor(Some(&NSColor::clearColor()));
-                hud.setHasShadow(true);
+                make_borderless_panel(&hud);
                 hud.setIgnoresMouseEvents(true);
 
                 if let Some(mtm) = MainThreadMarker::new()

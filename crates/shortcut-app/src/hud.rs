@@ -8,8 +8,10 @@ use gpui::{
 use crate::settings_view::AppController;
 use crate::theme::Theme;
 
-const HUD_WIDTH: f32 = 340.0;
-const HUD_HEIGHT: f32 = 42.0;
+const HUD_PILL_WIDTH: f32 = 340.0;
+const HUD_PILL_HEIGHT: f32 = 42.0;
+const HUD_CANVAS_WIDTH: f32 = HUD_PILL_WIDTH + 28.0;
+const HUD_CANVAS_HEIGHT: f32 = HUD_PILL_HEIGHT + 28.0;
 
 struct HudPillView {
     message: String,
@@ -29,31 +31,39 @@ impl Render for HudPillView {
             .flex()
             .items_center()
             .justify_center()
-            .gap_2p5()
-            .px_4()
-            .rounded_full()
-            .bg(t.surface_elevated)
-            .border_1()
-            .border_color(if self.is_error {
-                t.destructive
-            } else {
-                t.border
-            })
-            .shadow(t.pill_shadows())
             .child(
                 div()
-                    .size(px(6.5))
-                    .flex_shrink_0()
+                    .w(px(HUD_PILL_WIDTH))
+                    .h(px(HUD_PILL_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2p5()
+                    .px_4()
                     .rounded_full()
-                    .bg(dot_color),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(t.text)
-                    .truncate()
-                    .child(self.message.clone()),
+                    .bg(t.surface_elevated)
+                    .border_1()
+                    .border_color(if self.is_error {
+                        t.destructive
+                    } else {
+                        t.border
+                    })
+                    .shadow(t.pill_shadows())
+                    .child(
+                        div()
+                            .size(px(6.5))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(dot_color),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text)
+                            .truncate()
+                            .child(self.message.clone()),
+                    ),
             )
     }
 }
@@ -66,7 +76,7 @@ pub fn show_floating_hud(message: String, cx: &mut App) {
 
 /// Displays a floating HUD pill with either a ready or warning/error indicator dot.
 pub fn show_floating_hud_styled(message: String, is_error: bool, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(HUD_WIDTH), px(HUD_HEIGHT)), cx);
+    let bounds = Bounds::centered(None, size(px(HUD_CANVAS_WIDTH), px(HUD_CANVAS_HEIGHT)), cx);
     let mut options = WindowOptions::default()
         .window_bounds(WindowBounds::Windowed(bounds))
         .titlebar(None)
@@ -82,7 +92,12 @@ pub fn show_floating_hud_styled(message: String, is_error: bool, cx: &mut App) {
     }
 
     let Ok(hud_window) = cx.open_window(options, |window, cx| {
-        crate::platform::configure_hud_window(window, HUD_WIDTH as f64, HUD_HEIGHT as f64, cx);
+        crate::platform::configure_hud_window(
+            window,
+            HUD_CANVAS_WIDTH as f64,
+            HUD_CANVAS_HEIGHT as f64,
+            cx,
+        );
         cx.new(|_| HudPillView { message, is_error })
     }) else {
         return;
