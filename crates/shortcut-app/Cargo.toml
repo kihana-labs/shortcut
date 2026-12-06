@@ -18,6 +18,7 @@ plugin-caffeinate.workspace = true
 plugin-clipboard.workspace = true
 plugin-screenshots.workspace = true
 plugin-window-manager.workspace = true
+plugin-ports.workspace = true
 
 gpui.workspace = true
 gpui_platform.workspace = true
