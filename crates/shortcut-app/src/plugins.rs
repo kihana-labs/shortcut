@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use plugin_caffeinate::CaffeinatePlugin;
 use plugin_clipboard::ClipboardPlugin;
+use plugin_ports::PortsPlugin;
 use plugin_quicklinks::QuicklinksPlugin;
 use plugin_screenshots::ScreenshotsPlugin;
 use plugin_snippets::SnippetsPlugin;
@@ -23,6 +24,7 @@ pub fn build_registry(config: &CoreConfig, settings: &Settings) -> PluginRegistr
     registry.register(ClipboardPlugin::new());
     registry.register(ScreenshotsPlugin::new());
     registry.register(WindowManagerPlugin::new());
+    registry.register(PortsPlugin::new());
 
     // 2. Curated script plugins (using shortcut-sdk's JSON stdio protocol with timeout guard)
     if let Some(utilities_dir) = resolve_curated_plugin_dir("utilities") {

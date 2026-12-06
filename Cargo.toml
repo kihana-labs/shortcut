@@ -10,6 +10,7 @@ members = [
     "plugins/clipboard",
     "plugins/screenshots",
     "plugins/window-manager",
+    "plugins/ports",
 ]
 default-members = ["crates/shortcut-app"]
 
@@ -27,6 +28,7 @@ plugin-caffeinate = { path = "plugins/caffeinate" }
 plugin-clipboard = { path = "plugins/clipboard" }
 plugin-screenshots = { path = "plugins/screenshots" }
 plugin-window-manager = { path = "plugins/window-manager" }
+plugin-ports = { path = "plugins/ports" }
 
 gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0" }

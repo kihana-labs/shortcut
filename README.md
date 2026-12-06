@@ -42,6 +42,7 @@ plugins/
 ├── clipboard/        # Native Rust plugin: minimal text & image clipboard history with thumbnails & pins
 ├── screenshots/      # Native Rust plugin: screenshots & ≤60s screen recordings with auto-compression
 ├── window-manager/   # Native Rust plugin: window snapping, cycling, gaps, multi-display & restore
+├── ports/            # Native Rust plugin: listening dev servers with project, branch & stop/open actions
 └── utilities/        # Curated script plugin (Python): UUID, Base64, URL encode/decode, SHA-256 & timestamps
 
 scripts/
@@ -77,7 +78,7 @@ All user files live in `~/.kihana/shortcut/` (override with `SHORTCUT_CONFIG_DIR
   ```
 - **`~/.kihana/shortcut/quicklinks.json`** — Quicklinks config (seeded with starter shortcuts and editable directly in Settings).
 - **`~/.kihana/shortcut/snippets.json`** — Reusable multiline text & AI prompt snippets (seeded with starter prompts and editable directly in Settings).
-- **`~/.kihana/shortcut/caffeinate.json`**, **`window-manager.json`**, **`clipboard/`**, **`screenshots/`** — Plugin settings and local capture history.
+- **`~/.kihana/shortcut/caffeinate.json`**, **`window-manager.json`**, **`ports.json`**, **`clipboard/`**, **`screenshots/`** — Plugin settings and local capture history.
 
 *(Existing `~/.shortcut/` directories are automatically migrated to `~/.kihana/shortcut/` on first launch.)*
 

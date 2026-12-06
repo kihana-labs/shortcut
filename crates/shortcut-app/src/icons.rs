@@ -29,6 +29,11 @@ pub enum VectorIcon {
     Video,
     Window,
     Display,
+    Plug,
+    Globe,
+    Database,
+    Container,
+    Server,
 }
 
 impl VectorIcon {
@@ -54,6 +59,11 @@ impl VectorIcon {
             "🎬" | "video" | "record" | "rec" | "movie" => Some(Self::Video),
             "🪟" | "window" | "layout" | "tile" => Some(Self::Window),
             "🖥" | "display" | "monitor" | "screen" => Some(Self::Display),
+            "🔌" | "plug" | "port" | "ports" => Some(Self::Plug),
+            "🌐" | "globe" | "web" | "network" => Some(Self::Globe),
+            "🛢" | "database" | "db" => Some(Self::Database),
+            "📦" | "container" | "box" | "docker" => Some(Self::Container),
+            "server" | "service" => Some(Self::Server),
             _ => None,
         }
     }
@@ -300,6 +310,71 @@ pub fn render_vector(kind: VectorIcon, size_px: f32, color: Rgba) -> AnyElement 
                     pb.move_to(pt(5.5, 13.0));
                     pb.line_to(pt(10.5, 13.0));
                 }
+                VectorIcon::Plug => {
+                    // Two prongs over a tapered plug body with a trailing cord at (8, 8)
+                    pb.move_to(pt(6.0, 2.2));
+                    pb.line_to(pt(6.0, 5.0));
+                    pb.move_to(pt(10.0, 2.2));
+                    pb.line_to(pt(10.0, 5.0));
+                    pb.move_to(pt(4.2, 5.0));
+                    pb.line_to(pt(11.8, 5.0));
+                    pb.line_to(pt(11.8, 7.8));
+                    pb.line_to(pt(9.8, 10.6));
+                    pb.line_to(pt(6.2, 10.6));
+                    pb.line_to(pt(4.2, 7.8));
+                    pb.close();
+                    pb.move_to(pt(8.0, 10.6));
+                    pb.line_to(pt(8.0, 13.8));
+                }
+                VectorIcon::Globe => {
+                    // Outer sphere + equator + central meridian ellipse at (8, 8)
+                    add_circle(&mut pb, &pt, 8.0, 8.0, 5.6, 32);
+                    add_ellipse_arc(&mut pb, &pt, (8.0, 8.0), (2.5, 5.6), (0.0, TAU), 28);
+                    pb.close();
+                    pb.move_to(pt(2.4, 8.0));
+                    pb.line_to(pt(13.6, 8.0));
+                }
+                VectorIcon::Database => {
+                    // Stacked cylinder: top rim, two lower seams, and sides at (8, 8)
+                    add_ellipse_arc(&mut pb, &pt, (8.0, 4.0), (4.8, 1.7), (0.0, TAU), 28);
+                    pb.close();
+                    add_ellipse_arc(&mut pb, &pt, (8.0, 8.0), (4.8, 1.7), (0.0, TAU / 2.0), 16);
+                    add_ellipse_arc(&mut pb, &pt, (8.0, 12.0), (4.8, 1.7), (0.0, TAU / 2.0), 16);
+                    pb.move_to(pt(3.2, 4.0));
+                    pb.line_to(pt(3.2, 12.0));
+                    pb.move_to(pt(12.8, 4.0));
+                    pb.line_to(pt(12.8, 12.0));
+                }
+                VectorIcon::Container => {
+                    // Isometric shipping box with a center ridge at (8, 8)
+                    pb.move_to(pt(8.0, 2.4));
+                    pb.line_to(pt(13.2, 5.0));
+                    pb.line_to(pt(8.0, 7.6));
+                    pb.line_to(pt(2.8, 5.0));
+                    pb.close();
+                    pb.move_to(pt(2.8, 5.0));
+                    pb.line_to(pt(2.8, 11.0));
+                    pb.line_to(pt(8.0, 13.6));
+                    pb.line_to(pt(13.2, 11.0));
+                    pb.line_to(pt(13.2, 5.0));
+                    pb.move_to(pt(8.0, 7.6));
+                    pb.line_to(pt(8.0, 13.6));
+                }
+                VectorIcon::Server => {
+                    // Two stacked rack units with status LEDs at (8, 8)
+                    for (top, bottom) in [(2.8, 7.2), (8.8, 13.2)] {
+                        pb.move_to(pt(2.8, top));
+                        pb.line_to(pt(13.2, top));
+                        pb.line_to(pt(13.2, bottom));
+                        pb.line_to(pt(2.8, bottom));
+                        pb.close();
+                        let mid = (top + bottom) * 0.5;
+                        pb.move_to(pt(5.0, mid));
+                        pb.line_to(pt(5.6, mid));
+                        pb.move_to(pt(8.4, mid));
+                        pb.line_to(pt(11.0, mid));
+                    }
+                }
             }
 
             if let Ok(path) = pb.build() {
@@ -353,6 +428,26 @@ fn add_arc(
     }
 }
 
+fn add_ellipse_arc(
+    pb: &mut PathBuilder,
+    pt: &impl Fn(f32, f32) -> gpui::Point<Pixels>,
+    (cx, cy): (f32, f32),
+    (rx, ry): (f32, f32),
+    (start_rad, end_rad): (f32, f32),
+    steps: usize,
+) {
+    for i in 0..=steps {
+        let t = (i as f32) / (steps as f32);
+        let angle = start_rad + (end_rad - start_rad) * t;
+        let p = pt(cx + angle.cos() * rx, cy + angle.sin() * ry);
+        if i == 0 {
+            pb.move_to(p);
+        } else {
+            pb.line_to(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +471,11 @@ mod tests {
         assert_eq!(VectorIcon::from_token("video"), Some(VectorIcon::Video));
         assert_eq!(VectorIcon::from_token("window"), Some(VectorIcon::Window));
         assert_eq!(VectorIcon::from_token("display"), Some(VectorIcon::Display));
+        assert_eq!(VectorIcon::from_token("plug"), Some(VectorIcon::Plug));
+        assert_eq!(VectorIcon::from_token("globe"), Some(VectorIcon::Globe));
+        assert_eq!(VectorIcon::from_token("database"), Some(VectorIcon::Database));
+        assert_eq!(VectorIcon::from_token("container"), Some(VectorIcon::Container));
+        assert_eq!(VectorIcon::from_token("server"), Some(VectorIcon::Server));
         assert_eq!(VectorIcon::from_token("★"), None);
     }
 }
