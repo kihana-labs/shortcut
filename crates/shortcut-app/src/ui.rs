@@ -4,8 +4,8 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    AnimationExt, AnyElement, BoxShadow, ClickEvent, ElementId, FontWeight, Image, ImageFormat,
-    ObjectFit, SharedString, SpringAnimation, Window, div, img, point, prelude::*, px, rgba,
+    AnimationExt, AnyElement, ClickEvent, Div, ElementId, FontWeight, Image, ImageFormat,
+    ObjectFit, SharedString, SpringAnimation, Stateful, Window, div, img, prelude::*, px, rgba,
 };
 
 use crate::icons;
@@ -14,141 +14,92 @@ use crate::motion::{
 };
 use crate::theme::Theme;
 
-/// Monospace font family used for leader keys, shortcut keycaps, versions, and tabular badges.
+/// Used for leader keys, paths, and literal values. Not SF Mono: macOS ships its italic face
+/// without an italic flag, so the text system may pick either one on a given launch.
 pub const MONO_FONT: &str = "Menlo";
 
-const KIANA_AVATAR_PNG: &[u8] = include_bytes!("../../../assets/avatar.png");
-const KIANA_MARK_DARK_PNG: &[u8] = include_bytes!("../../../assets/kiana-mark-dark.png");
-const KIANA_MARK_LIGHT_PNG: &[u8] = include_bytes!("../../../assets/kiana-mark-light.png");
+/// The Kihana mark in its small-size stroke weight; `currentColor` stands in for the ink.
+const KIHANA_LOGO_SVG: &str = include_str!("../../../assets/kihana-logo.svg");
 
-fn kiana_avatar_image() -> Arc<Image> {
-    static CACHE: OnceLock<Arc<Image>> = OnceLock::new();
-    CACHE
-        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, KIANA_AVATAR_PNG.to_vec())))
+fn kihana_logo_image(is_light: bool) -> Arc<Image> {
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    let (cache, ink) = if is_light {
+        (&LIGHT, "#30302C")
+    } else {
+        (&DARK, "#F2F1EC")
+    };
+    cache
+        .get_or_init(|| {
+            let svg = KIHANA_LOGO_SVG.replace("currentColor", ink);
+            Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
+        })
         .clone()
 }
 
-fn kiana_mark_image(is_light: bool) -> Arc<Image> {
-    static DARK_CACHE: OnceLock<Arc<Image>> = OnceLock::new();
-    static LIGHT_CACHE: OnceLock<Arc<Image>> = OnceLock::new();
-    if is_light {
-        LIGHT_CACHE
-            .get_or_init(|| {
-                Arc::new(Image::from_bytes(
-                    ImageFormat::Png,
-                    KIANA_MARK_LIGHT_PNG.to_vec(),
-                ))
-            })
-            .clone()
-    } else {
-        DARK_CACHE
-            .get_or_init(|| {
-                Arc::new(Image::from_bytes(
-                    ImageFormat::Png,
-                    KIANA_MARK_DARK_PNG.to_vec(),
-                ))
-            })
-            .clone()
+/// Kihana logo in the brand's ink on light surfaces and paper on dark ones.
+///
+/// Drawn at the SVG's own 26px size, where its fine lines land on whole pixels.
+pub fn kihana_logo(t: Theme) -> AnyElement {
+    img(kihana_logo_image(t.is_light))
+        .size(px(26.0))
+        .flex_shrink_0()
+        .object_fit(ObjectFit::Contain)
+        .into_any_element()
+}
+
+/// Leading glyph for launcher rows and the Settings sidebar.
+///
+/// Sits directly on the surface in a fixed slot so titles align; selection tints it with the
+/// accent, which is the only colored signal in a row.
+pub fn row_icon(token: &str, selected: bool, t: Theme) -> AnyElement {
+    let icon_color = if selected { t.accent } else { t.text_muted };
+    div()
+        .size(px(20.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icons::render_icon(token, 16.0, icon_color))
+        .into_any_element()
+}
+
+/// Maps spelled-out key names, including those supplied by plugins, onto quieter keycap labels.
+///
+/// San Francisco draws `⏎` but has no `↵` or `⇥`, which would fall back to a mismatched font.
+fn key_glyph(label: SharedString) -> SharedString {
+    match label.as_ref() {
+        "Enter" | "Return" => "⏎".into(),
+        "⌘Enter" => "⌘⏎".into(),
+        "Tab" => "tab".into(),
+        "Esc" => "esc".into(),
+        "Space" => "space".into(),
+        _ => label,
     }
 }
 
-/// Minimalist monochrome Kiana silhouette matching the macOS menu bar tray icon,
-/// automatically tinted for Light and Dark modes.
-pub fn kiana_mark(size_px: f32, t: Theme) -> AnyElement {
-    div()
-        .w(px(size_px))
-        .h(px(size_px))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            img(kiana_mark_image(t.is_light))
-                .w_full()
-                .h_full()
-                .object_fit(ObjectFit::Contain),
-        )
-        .into_any_element()
-}
-
-/// Crisp rounded-squircle portrait of Kiana for subtle, warm brand presence in the launcher & Settings.
-pub fn kiana_avatar(size_px: f32, t: Theme) -> AnyElement {
-    let radius = (size_px * 0.30).clamp(5.0, 10.0);
-    div()
-        .w(px(size_px))
-        .h(px(size_px))
-        .flex_shrink_0()
-        .rounded(px(radius))
-        .overflow_hidden()
-        .border_1()
-        .border_color(t.border)
-        .shadow(vec![BoxShadow {
-            color: rgba(0x00000044).into(),
-            offset: point(px(0.0), px(1.5)),
-            blur_radius: px(4.0),
-            spread_radius: px(0.0),
-            inset: false,
-        }])
-        .child(
-            img(kiana_avatar_image())
-                .w_full()
-                .h_full()
-                .rounded(px((radius - 1.0).max(0.0)))
-                .object_fit(ObjectFit::Cover),
-        )
-        .into_any_element()
-}
-
-/// Uniform 26×26 rounded icon tile used across launcher result rows and plugin list rows.
-///
-/// Renders recognized icon tokens as pixel-centered GPU vector paths with a warm peach glow
-/// when selected, and optically centers arbitrary fallbacks.
-pub fn icon_tile(token: &str, selected: bool, t: Theme) -> AnyElement {
-    let icon_color = if selected { t.accent } else { t.text_muted };
-    div()
-        .w(px(26.0))
-        .h(px(26.0))
-        .flex_shrink_0()
-        .rounded(px(8.0))
-        .bg(if selected { t.accent_soft } else { t.chip_bg })
-        .border_1()
-        .border_color(if selected {
-            t.accent_border
-        } else {
-            t.divider
-        })
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icons::render_icon(token, 13.5, icon_color))
-        .into_any_element()
-}
-
-/// Tactile micro-keycap pill (e.g. `Enter`, `Tab`, `Esc`, `⌘N`) with soft warm bevel.
+/// Small borderless keycap (e.g. `⏎`, `tab`, `⌘K`) set in the system font so modifier glyphs
+/// render at their native weight.
 pub fn kbd(label: impl Into<SharedString>, t: Theme) -> AnyElement {
     div()
         .h(px(20.0))
         .min_w(px(20.0))
-        .px_1p5()
-        .rounded(px(6.0))
+        .px(px(5.0))
+        .rounded(px(5.0))
         .bg(t.chip_bg)
-        .border_1()
-        .border_color(t.chip_border)
-        .shadow(t.keycap_shadows())
         .flex()
         .items_center()
         .justify_center()
-        .font_family(MONO_FONT)
-        .text_size(px(10.5))
-        .line_height(px(12.0))
+        .text_size(px(11.0))
+        .line_height(px(14.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(t.text_muted)
         .whitespace_nowrap()
-        .child(label.into())
+        .child(key_glyph(label.into()))
         .into_any_element()
 }
 
-/// Keycap + quiet descriptive label pair used in footers (e.g. `[Enter] Run`).
+/// Quiet label followed by its keycap, as used in footers (e.g. `Run [⏎]`).
 pub fn kbd_hint(
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -158,7 +109,6 @@ pub fn kbd_hint(
         .flex()
         .items_center()
         .gap_1p5()
-        .child(kbd(key, t))
         .child(
             div()
                 .text_size(px(11.5))
@@ -166,44 +116,163 @@ pub fn kbd_hint(
                 .whitespace_nowrap()
                 .child(label.into()),
         )
+        .child(kbd(key, t))
         .into_any_element()
 }
 
-/// Monospace leader-key pill rendered in launcher rows and Settings tables.
+/// Monospace leader-key chip rendered in launcher rows and Settings tables.
 pub fn leader_badge(label: impl Into<SharedString>, emphasized: bool, t: Theme) -> AnyElement {
     div()
         .max_w_full()
         .h(px(22.0))
-        .px_2()
-        .rounded(px(7.0))
-        .bg(if emphasized { t.accent_soft } else { t.chip_bg })
-        .border_1()
-        .border_color(if emphasized {
-            t.accent_border
-        } else {
-            t.chip_border
-        })
-        .shadow(t.keycap_shadows())
+        .min_w(px(22.0))
+        .px(px(7.0))
+        .rounded(px(6.0))
+        .bg(t.chip_bg)
         .flex()
         .items_center()
+        .justify_center()
         .font_family(MONO_FONT)
-        .text_size(px(11.0))
-        .line_height(px(13.0))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if emphasized { t.accent } else { t.text_muted })
+        .text_size(px(11.5))
+        .line_height(px(14.0))
+        .text_color(if emphasized { t.text } else { t.text_muted })
         .truncate()
         .child(label.into())
         .into_any_element()
 }
 
-/// Warm, friendly sentence-case section heading for Settings groups.
-pub fn section_eyebrow(label: impl Into<SharedString>, t: Theme) -> AnyElement {
+/// Small status dot used beside live hints and notices.
+pub fn status_dot(color: gpui::Rgba) -> AnyElement {
+    div()
+        .size(px(6.0))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(color)
+        .into_any_element()
+}
+
+/// Sentence-case heading above a Settings group.
+pub fn section_heading(label: impl Into<SharedString>, t: Theme) -> AnyElement {
     div()
         .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(t.text_muted)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(t.text_subtle)
         .child(label.into())
         .into_any_element()
+}
+
+/// Grouped Settings surface. Rows inside separate themselves with [`Theme::divider`] hairlines.
+pub fn card(t: Theme) -> Div {
+    div()
+        .rounded(px(12.0))
+        .bg(t.surface_card)
+        .border_1()
+        .border_color(t.divider)
+        .flex()
+        .flex_col()
+}
+
+/// One Settings row: a title with a supporting line on the left, its control on the right.
+pub fn setting_row(
+    title: impl Into<SharedString>,
+    detail: impl IntoElement,
+    control: impl IntoElement,
+    t: Theme,
+) -> Div {
+    div()
+        .px_4()
+        .py_3()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .line_height(px(18.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text)
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .line_height(px(16.0))
+                        .text_color(t.text_subtle)
+                        .child(detail),
+                ),
+        )
+        .child(div().flex_shrink_0().child(control))
+}
+
+/// Visual weight of a [`button`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    /// Accent-filled; at most one per pane.
+    Primary,
+    /// Neutral fill for everyday actions.
+    Secondary,
+    /// No fill until hovered.
+    Ghost,
+}
+
+/// Shared Settings button. Callers attach `track_focus`, `on_click`, and any icon children.
+pub fn button(
+    id: impl Into<ElementId>,
+    style: ButtonStyle,
+    focused: bool,
+    t: Theme,
+) -> Stateful<Div> {
+    let clear = rgba(0x00000000);
+    let (bg, hover_bg, ink, hover_ink) = match style {
+        ButtonStyle::Primary => (t.cta_bg, t.cta_hover, rgba(0xffffffff), rgba(0xffffffff)),
+        ButtonStyle::Ghost if !focused => (clear, t.row_hover, t.text_muted, t.text),
+        ButtonStyle::Secondary | ButtonStyle::Ghost => (
+            t.control_fill(focused),
+            t.row_selected,
+            t.text_muted,
+            t.text,
+        ),
+    };
+    div()
+        .id(id)
+        .h(px(28.0))
+        .px_3()
+        .flex_shrink_0()
+        .rounded(px(7.0))
+        .bg(bg)
+        .border_1()
+        .border_color(if focused { t.focus_border } else { clear })
+        .when(focused, move |d| d.shadow(t.focus_halo_shadow()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_1p5()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(ink)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg).text_color(hover_ink))
+}
+
+/// Recessed container for a text input, with the shared keyboard focus treatment.
+pub fn text_well(focused: bool, t: Theme) -> Div {
+    div()
+        .rounded(px(8.0))
+        .overflow_hidden()
+        .bg(t.control_fill(focused))
+        .border_1()
+        .border_color(if focused { t.focus_border } else { t.divider })
+        .when(focused, move |d| d.shadow(t.focus_halo_shadow()))
+        .flex()
 }
 
 /// Reusable spring-animated pill toggle switch with organic mid-flight stretch & smooth color morph.
@@ -217,59 +286,30 @@ pub fn toggle_switch(
 
     div()
         .relative()
-        .w(px(40.0))
-        .h(px(23.0))
+        .w(px(36.0))
+        .h(px(22.0))
         .rounded_full()
-        .border_1()
         .when(focused, move |d| d.shadow(t.focus_halo_shadow()))
         .with_spring(
             id,
             SpringAnimation::new(SPRING_TOGGLE).to(target),
             move |track, progress| {
-                let track_bg = lerp_rgba(t.surface_sunken, t.ready_track, progress);
-                let track_border = if focused {
-                    t.focus_border
-                } else {
-                    lerp_rgba(t.chip_border, t.ready_border, progress)
-                };
-                let thumb_bg = lerp_rgba(t.thumb_off, t.thumb_on, progress);
+                // The 18px thumb rests 2px from either end and stretches slightly mid-flight.
+                let thumb_w = 18.0 + thumb_stretch(progress, 3.0);
+                let center_x = 11.0 + progress * 14.0;
+                let thumb_left = (center_x - thumb_w * 0.5).clamp(1.5, 36.0 - 1.5 - thumb_w);
 
-                // Inner box is 38×21 (40×23 minus 1px border on each side).
-                // Thumb base size is 17×17, resting at x=2 (off) and x=19 (on).
-                let stretch = thumb_stretch(progress, 3.0);
-                let thumb_w = 17.0 + stretch;
-                let center_x = 10.5 + progress * 17.0;
-                let thumb_left = (center_x - thumb_w * 0.5).clamp(1.5, 38.0 - 1.5 - thumb_w);
-
-                track
-                    .bg(track_bg)
-                    .border_color(track_border)
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(2.0))
-                            .left(px(thumb_left))
-                            .w(px(thumb_w))
-                            .h(px(17.0))
-                            .rounded_full()
-                            .bg(thumb_bg)
-                            .shadow(vec![
-                                BoxShadow {
-                                    color: rgba(0x00000044).into(),
-                                    offset: point(px(0.0), px(1.0)),
-                                    blur_radius: px(3.0),
-                                    spread_radius: px(0.0),
-                                    inset: false,
-                                },
-                                BoxShadow {
-                                    color: rgba(0xffffff44).into(),
-                                    offset: point(px(0.0), px(1.0)),
-                                    blur_radius: px(0.0),
-                                    spread_radius: px(0.0),
-                                    inset: true,
-                                },
-                            ]),
-                    )
+                track.bg(lerp_rgba(t.track_off, t.accent, progress)).child(
+                    div()
+                        .absolute()
+                        .top(px(2.0))
+                        .left(px(thumb_left))
+                        .w(px(thumb_w))
+                        .h(px(18.0))
+                        .rounded_full()
+                        .bg(rgba(0xffffffff))
+                        .shadow(t.pill_shadows()),
+                )
             },
         )
         .into_any_element()
@@ -303,44 +343,28 @@ impl SegmentOption {
 pub struct SegmentedStyle {
     pub segment_width: f32,
     pub height: f32,
-    pub monospace: bool,
-    pub pill: bool,
     pub focused: bool,
 }
 
 impl SegmentedStyle {
     pub const fn tabs() -> Self {
         Self {
-            segment_width: 80.0,
-            height: 32.0,
-            monospace: false,
-            pill: true,
+            segment_width: 84.0,
+            height: 30.0,
             focused: false,
         }
     }
 
-    pub const fn compact_mono(segment_width: f32, focused: bool) -> Self {
+    pub const fn compact(segment_width: f32, focused: bool) -> Self {
         Self {
             segment_width,
-            height: 29.0,
-            monospace: true,
-            pill: false,
-            focused,
-        }
-    }
-
-    pub const fn compact_text(segment_width: f32, focused: bool) -> Self {
-        Self {
-            segment_width,
-            height: 29.0,
-            monospace: false,
-            pill: false,
+            height: 28.0,
             focused,
         }
     }
 }
 
-/// Reusable spring-gliding segmented button group with warm elevated sliding indicator pill.
+/// Reusable spring-gliding segmented button group with an elevated sliding indicator pill.
 pub fn segmented_control(
     indicator_id: impl Into<ElementId>,
     options: Vec<SegmentOption>,
@@ -348,24 +372,22 @@ pub fn segmented_control(
     style: SegmentedStyle,
     t: Theme,
 ) -> AnyElement {
-    const PAD: f32 = 3.0;
+    const PAD: f32 = 2.0;
     let seg_w = style.segment_width;
     let track_h = style.height;
     let pill_h = track_h - 2.0 - PAD * 2.0;
-    let track_radius = if style.pill { track_h * 0.5 } else { 10.0 };
-    let pill_radius = if style.pill { pill_h * 0.5 } else { 7.0 };
 
     let mut track = div()
         .relative()
         .h(px(track_h))
         .p(px(PAD))
-        .rounded(px(track_radius))
-        .bg(t.surface_sunken)
+        .rounded(px(8.0))
+        .bg(t.control_fill(style.focused))
         .border_1()
         .border_color(if style.focused {
             t.focus_border
         } else {
-            t.divider
+            rgba(0x00000000)
         })
         .when(style.focused, move |d| d.shadow(t.focus_halo_shadow()))
         .flex()
@@ -377,10 +399,12 @@ pub fn segmented_control(
             .top(px(PAD))
             .w(px(seg_w))
             .h(px(pill_h))
-            .rounded(px(pill_radius))
-            .bg(t.surface_elevated)
-            .border_1()
-            .border_color(t.chip_border)
+            .rounded(px(6.0))
+            .bg(if t.is_light {
+                t.surface_elevated
+            } else {
+                t.track_off
+            })
             .shadow(t.pill_shadows())
             .with_spring(
                 indicator_id,
@@ -397,17 +421,13 @@ pub fn segmented_control(
             .id(opt.id)
             .w(px(seg_w))
             .h_full()
-            .rounded(px(pill_radius))
+            .rounded(px(6.0))
             .flex()
             .items_center()
             .justify_center()
             .font_weight(FontWeight::MEDIUM)
-            .when(style.monospace, |d| {
-                d.font_family(MONO_FONT)
-                    .text_size(px(11.0))
-                    .line_height(px(13.0))
-            })
-            .when(!style.monospace, |d| d.text_xs().line_height(px(14.0)))
+            .text_xs()
+            .line_height(px(14.0))
             .text_color(if is_active { t.text } else { t.text_muted })
             .cursor_pointer()
             .when(!is_active, move |d| d.hover(move |s| s.text_color(t.text)))
@@ -419,10 +439,10 @@ pub fn segmented_control(
     track.into_any_element()
 }
 
-/// Reusable spring-gliding frosted selection capsule rendered behind list & sidebar rows.
+/// Reusable spring-gliding selection capsule rendered behind list & sidebar rows.
 ///
-/// Replaces detached sidebars/rails with a single continuous, theme-tinted pill that glides
-/// fluidly behind items as selection moves.
+/// A single neutral wash glides behind items as selection moves; it carries no outline or tint
+/// so the row's own content stays the focus.
 pub fn animated_selection_highlight(
     id: impl Into<ElementId>,
     active_index: usize,
@@ -440,9 +460,6 @@ pub fn animated_selection_highlight(
         .h(px(row_height))
         .rounded(px(corner_radius))
         .bg(t.row_selected)
-        .border_1()
-        .border_color(t.selected_border)
-        .shadow(vec![t.top_specular_shadow()])
         .with_spring(
             id,
             SpringAnimation::new(SPRING_SELECTION).to(target_y),
@@ -470,4 +487,17 @@ pub fn with_popover_entrance<E: Styled + IntoElement + 'static>(
             },
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_names_become_glyphs_and_other_labels_pass_through() {
+        assert_eq!(key_glyph("Enter".into()).as_ref(), "⏎");
+        assert_eq!(key_glyph("⌘Enter".into()).as_ref(), "⌘⏎");
+        assert_eq!(key_glyph("Tab".into()).as_ref(), "tab");
+        assert_eq!(key_glyph("⌘K".into()).as_ref(), "⌘K");
+    }
 }

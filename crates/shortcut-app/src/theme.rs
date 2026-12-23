@@ -1,77 +1,58 @@
-use gpui::{BoxShadow, Hsla, Rgba, WindowAppearance, hsla, point, px, rgba};
+use gpui::{BoxShadow, Hsla, Rgba, WindowAppearance, point, px, rgb_to_hsla, rgba};
 use shortcut_core::{ThemeMode, ThemePalette};
+
+use crate::motion::lerp_rgba;
 
 /// Complete visual design token set resolved from a curated Nippon Colors [`ThemePalette`]
 /// and [`ThemeMode`] (`System` | `Light` | `Dark`).
+///
+/// The language is ink on paper: neutral surfaces, separation by space instead of outlines, and
+/// a single accent reserved for the caret, the selected icon, and primary controls.
 #[derive(Clone, Copy)]
 pub struct Theme {
     pub is_light: bool,
     /// Primary Settings window canvas.
     pub canvas: Rgba,
-    /// Recessed chrome for headers, sidebar rails, and footers.
+    /// Recessed chrome for the Settings title bar and sidebar.
     pub chrome: Rgba,
-    /// Subtle tinted strip for table headers and launcher footer wells.
-    pub table_header: Rgba,
-    /// Sunken track / recessed text-input well.
-    pub surface_sunken: Rgba,
     /// Primary floating launcher shell surface.
     pub surface: Rgba,
     /// Card and table surface inside Settings.
     pub surface_card: Rgba,
     /// Elevated popover, action panel, HUD, and active segmented pill surface.
     pub surface_elevated: Rgba,
-    /// Active / selected row highlight wash.
+    /// Neutral wash behind the selected row and pressed controls.
     pub row_selected: Rgba,
-    /// Delicate border around selected rows.
-    pub selected_border: Rgba,
-    /// Soft pointer hover highlight wash.
+    /// Softer neutral wash behind hovered rows.
     pub row_hover: Rgba,
-    /// Barely-there zebra stripe tint on alternating table rows.
-    pub row_stripe: Rgba,
-    /// Crisp outer frame hairline border.
+    /// Outer hairline around floating shells and text fields.
     pub border: Rgba,
-    /// Subtle interior separator hairline.
+    /// Quieter hairline between sections and rows.
     pub divider: Rgba,
-    /// Directional top-edge specular sheen.
+    /// Directional top-edge sheen on floating shells.
     pub specular: Rgba,
     /// Primary high-contrast ink.
     pub text: Rgba,
-    /// Secondary balanced ink (subtitles, descriptions, labels).
+    /// Secondary ink (labels, descriptions of selected rows, keycaps).
     pub text_muted: Rgba,
-    /// Quietest ink (placeholders, table headers, hint copy).
+    /// Quietest ink that is still comfortably readable (subtitles, placeholders, hints).
     pub text_subtle: Rgba,
-    /// Subtle chip / keycap background.
+    /// Borderless fill for keycaps, leader keys, secondary buttons, tracks, and input wells.
     pub chip_bg: Rgba,
-    /// Elevated chip / keycap border.
-    pub chip_border: Rgba,
-    /// Primary Nippon accent ink (selection rail, active icons, emphasized leader keycaps).
+    /// Primary Nippon accent ink.
     pub accent: Rgba,
-    /// Soft tinted wash for selected icons and active inline command chips.
+    /// Soft accent wash behind the active inline command chip.
     pub accent_soft: Rgba,
-    /// Delicate hairline border for accented chips & tiles.
-    pub accent_border: Rgba,
     /// Keyboard focus ring border.
     pub focus_border: Rgba,
     /// Soft outer focus halo color.
     pub focus_halo: Rgba,
-    /// Primary CTA button fill.
+    /// Primary button fill.
     pub cta_bg: Rgba,
-    /// Primary CTA hover fill.
+    /// Primary button hover fill.
     pub cta_hover: Rgba,
-    /// Delicate luminous hairline border around primary CTA pills.
-    pub cta_border: Rgba,
-    /// Primary CTA ink.
-    pub cta_text: Rgba,
-    /// Active / ready status indicator harmonized with the chosen Nippon theme.
-    pub ready: Rgba,
-    /// Enabled toggle switch track fill (harmonized with the chosen theme).
-    pub ready_track: Rgba,
-    /// Enabled toggle switch track border.
-    pub ready_border: Rgba,
-    /// Toggle thumb color when Off.
-    pub thumb_off: Rgba,
-    /// Toggle thumb color when On.
-    pub thumb_on: Rgba,
+    /// Toggle switch track fill when Off.
+    pub track_off: Rgba,
     /// Pending status indicator (Kuchinashi honey gold).
     pub pending: Rgba,
     /// Destructive action ink (Karakurenai / Sango soft coral).
@@ -82,11 +63,34 @@ pub struct Theme {
     pub caret: Hsla,
 }
 
-/// Preview swatch colors for the Settings Theme Palette selector cards.
+/// The hand-picked colors that define one palette in one mode. Every wash, hairline, and focus
+/// color is derived from these by [`Theme::from_seed`], so all palettes stay consistent.
+struct Seed {
+    canvas: u32,
+    chrome: u32,
+    surface: u32,
+    card: u32,
+    elevated: u32,
+    /// Tint that translucent neutral washes and hairlines are mixed from.
+    ink: u32,
+    text: u32,
+    muted: u32,
+    subtle: u32,
+    accent: u32,
+    cta: u32,
+    cta_hover: u32,
+    destructive: u32,
+}
+
+/// Builds a color from `0xRRGGBB` and an opacity in `0.0..=1.0`.
+fn tint(rgb: u32, opacity: f32) -> Rgba {
+    rgba((rgb << 8) | (opacity * 255.0).round() as u32)
+}
+
+/// Preview colors for the Settings palette selector.
 #[derive(Clone, Copy)]
 pub struct PaletteSwatch {
     pub accent: Rgba,
-    pub surface_preview: Rgba,
     pub subtitle: &'static str,
 }
 
@@ -101,393 +105,205 @@ impl Theme {
                 WindowAppearance::Light | WindowAppearance::VibrantLight
             ),
         };
-        if is_light {
-            Self::light_for(palette)
-        } else {
-            Self::dark_for(palette)
-        }
+        Self::from_seed(Self::seed_for(palette, is_light), is_light)
     }
 
-    /// Returns the visual swatch metadata shown inside Settings → General → Palette cards.
+    /// Returns the swatch shown for a palette inside Settings → General.
     pub fn swatch(palette: ThemePalette, is_light: bool) -> PaletteSwatch {
-        match (palette, is_light) {
-            (ThemePalette::Sora, false) => PaletteSwatch {
-                accent: rgba(0x58b2dcff),
-                surface_preview: rgba(0x161b20ff),
-                subtitle: "Sky Blue",
-            },
-            (ThemePalette::Sora, true) => PaletteSwatch {
-                accent: rgba(0x2b8cb8ff),
-                surface_preview: rgba(0xeaf2f7ff),
-                subtitle: "Sky Blue",
-            },
-            (ThemePalette::Wakatake, false) => PaletteSwatch {
-                accent: rgba(0x5dac81ff),
-                surface_preview: rgba(0x151c18ff),
-                subtitle: "Young Bamboo",
-            },
-            (ThemePalette::Wakatake, true) => PaletteSwatch {
-                accent: rgba(0x3a8860ff),
-                surface_preview: rgba(0xeaf3edff),
-                subtitle: "Young Bamboo",
-            },
-            (ThemePalette::Fuji, false) => PaletteSwatch {
-                accent: rgba(0x9b91d4ff),
-                surface_preview: rgba(0x181722ff),
-                subtitle: "Wisteria",
-            },
-            (ThemePalette::Fuji, true) => PaletteSwatch {
-                accent: rgba(0x6d61abff),
-                surface_preview: rgba(0xf0eef8ff),
-                subtitle: "Wisteria",
-            },
-            (ThemePalette::Kohaku, false) => PaletteSwatch {
-                accent: rgba(0xe0a458ff),
-                surface_preview: rgba(0x1c1915ff),
-                subtitle: "Golden Amber",
-            },
-            (ThemePalette::Kohaku, true) => PaletteSwatch {
-                accent: rgba(0xb87a2eff),
-                surface_preview: rgba(0xf6efe4ff),
-                subtitle: "Golden Amber",
+        PaletteSwatch {
+            accent: tint(Self::seed_for(palette, is_light).accent, 1.0),
+            subtitle: match palette {
+                ThemePalette::Sora => "Sky Blue",
+                ThemePalette::Wakatake => "Young Bamboo",
+                ThemePalette::Fuji => "Wisteria",
+                ThemePalette::Kohaku => "Golden Amber",
             },
         }
     }
 
-    fn dark_for(palette: ThemePalette) -> Self {
+    fn seed_for(palette: ThemePalette, is_light: bool) -> Seed {
+        if is_light {
+            Self::light_seed(palette)
+        } else {
+            Self::dark_seed(palette)
+        }
+    }
+
+    fn from_seed(seed: Seed, is_light: bool) -> Self {
+        // Dark surfaces need slightly stronger washes than paper-white ones to read the same.
+        let wash = |light: f32, dark: f32| tint(seed.ink, if is_light { light } else { dark });
+        Self {
+            is_light,
+            canvas: tint(seed.canvas, 1.0),
+            chrome: tint(seed.chrome, 1.0),
+            surface: tint(seed.surface, 0.98),
+            surface_card: tint(seed.card, 1.0),
+            surface_elevated: tint(seed.elevated, 1.0),
+            row_selected: wash(0.065, 0.085),
+            row_hover: wash(0.035, 0.04),
+            border: wash(0.12, 0.13),
+            divider: wash(0.07, 0.065),
+            specular: if is_light {
+                rgba(0xffffffcc)
+            } else {
+                tint(seed.ink, 0.07)
+            },
+            text: tint(seed.text, 1.0),
+            text_muted: tint(seed.muted, 1.0),
+            text_subtle: tint(seed.subtle, 1.0),
+            chip_bg: wash(0.055, 0.07),
+            accent: tint(seed.accent, 1.0),
+            accent_soft: tint(seed.accent, if is_light { 0.11 } else { 0.16 }),
+            focus_border: tint(seed.accent, 0.7),
+            focus_halo: tint(seed.accent, 0.16),
+            cta_bg: tint(seed.cta, 1.0),
+            cta_hover: tint(seed.cta_hover, 1.0),
+            track_off: wash(0.16, 0.16),
+            pending: if is_light {
+                rgba(0xb57c24ff)
+            } else {
+                rgba(0xdcb064ff)
+            },
+            destructive: tint(seed.destructive, 1.0),
+            destructive_hover: tint(seed.destructive, 0.1),
+            caret: rgb_to_hsla(tint(seed.accent, 1.0)),
+        }
+    }
+
+    fn dark_seed(palette: ThemePalette) -> Seed {
         match palette {
-            // 空 (Sora) — Crisp Japanese Sky (#58B2DC / 縹 Hanada) on serene Sumi slate
-            ThemePalette::Sora => Self {
-                is_light: false,
-                canvas: rgba(0x12161bff),
-                chrome: rgba(0x0e1116ff),
-                table_header: rgba(0x161b21ff),
-                surface_sunken: rgba(0x0c0f13ff),
-                surface: rgba(0x171c22f7),
-                surface_card: rgba(0x1b2128ff),
-                surface_elevated: rgba(0x232b34fa),
-                row_selected: rgba(0x58b2dc1a),
-                selected_border: rgba(0x58b2dc3d),
-                row_hover: rgba(0xe6f4fb0c),
-                row_stripe: rgba(0xe6f4fb05),
-                border: rgba(0xe4f1fa20),
-                divider: rgba(0xe4f1fa12),
-                specular: rgba(0xe8f5ff1a),
-                text: rgba(0xf2f6faff),
-                text_muted: rgba(0x9cafbeff),
-                text_subtle: rgba(0x667887ff),
-                chip_bg: rgba(0xe4f1fa0e),
-                chip_border: rgba(0xe4f1fa1c),
-                accent: rgba(0x64b9e0ff),
-                accent_soft: rgba(0x58b2dc22),
-                accent_border: rgba(0x58b2dc52),
-                focus_border: rgba(0x64b9e09e),
-                focus_halo: rgba(0x58b2dc24),
-                cta_bg: rgba(0x27698bff),
-                cta_hover: rgba(0x317a9fff),
-                cta_border: rgba(0x7ac8ec4d),
-                cta_text: rgba(0xf3f9fdff),
-                ready: rgba(0x64b9e0ff),
-                ready_track: rgba(0x58b2dc4d),
-                ready_border: rgba(0x64b9e08c),
-                thumb_off: rgba(0x9cafbeff),
-                thumb_on: rgba(0xf2f6faff),
-                pending: rgba(0xdcb064e0),
-                destructive: rgba(0xdc767cff),
-                destructive_hover: rgba(0xdc767c1e),
-                caret: hsla(199.0 / 360.0, 0.66, 0.64, 1.0),
+            // 空 (Sora) — Japanese sky (#58B2DC / 縹 Hanada) on serene Sumi slate
+            ThemePalette::Sora => Seed {
+                canvas: 0x121519,
+                chrome: 0x0f1215,
+                surface: 0x16191e,
+                card: 0x191d22,
+                elevated: 0x23282e,
+                ink: 0xe4f1fa,
+                text: 0xeff4f8,
+                muted: 0xa5b2bd,
+                subtle: 0x7d8a96,
+                accent: 0x64b9e0,
+                cta: 0x2b7196,
+                cta_hover: 0x347fa7,
+                destructive: 0xe0797f,
             },
-            // 若竹 (Wakatake) — Serene Young Bamboo (#5DAC81 / 常磐 Tokiwa) on ink-moss Sumi
-            ThemePalette::Wakatake => Self {
-                is_light: false,
-                canvas: rgba(0x121614ff),
-                chrome: rgba(0x0e1210ff),
-                table_header: rgba(0x161b18ff),
-                surface_sunken: rgba(0x0c100eff),
-                surface: rgba(0x171c19f7),
-                surface_card: rgba(0x1c221fff),
-                surface_elevated: rgba(0x232c27fa),
-                row_selected: rgba(0x5dac811c),
-                selected_border: rgba(0x5dac813d),
-                row_hover: rgba(0xe8f7ee0c),
-                row_stripe: rgba(0xe8f7ee05),
-                border: rgba(0xe6f4ec20),
-                divider: rgba(0xe6f4ec12),
-                specular: rgba(0xeefcf418),
-                text: rgba(0xf2f7f4ff),
-                text_muted: rgba(0x9cb0a4ff),
-                text_subtle: rgba(0x65786dff),
-                chip_bg: rgba(0xe6f4ec0e),
-                chip_border: rgba(0xe6f4ec1c),
-                accent: rgba(0x68b98eff),
-                accent_soft: rgba(0x5dac8124),
-                accent_border: rgba(0x5dac8154),
-                focus_border: rgba(0x68b98e9e),
-                focus_halo: rgba(0x5dac8124),
-                cta_bg: rgba(0x2a694bff),
-                cta_hover: rgba(0x347c59ff),
-                cta_border: rgba(0x7ccca04d),
-                cta_text: rgba(0xf2faf5ff),
-                ready: rgba(0x68b98eff),
-                ready_track: rgba(0x5dac814d),
-                ready_border: rgba(0x68b98e8c),
-                thumb_off: rgba(0x9cb0a4ff),
-                thumb_on: rgba(0xf2f7f4ff),
-                pending: rgba(0xdcb064e0),
-                destructive: rgba(0xdc7874ff),
-                destructive_hover: rgba(0xdc78741e),
-                caret: hsla(148.0 / 360.0, 0.38, 0.58, 1.0),
+            // 若竹 (Wakatake) — Young bamboo (#5DAC81 / 常磐 Tokiwa) on ink-moss Sumi
+            ThemePalette::Wakatake => Seed {
+                canvas: 0x121513,
+                chrome: 0x0f1210,
+                surface: 0x161a18,
+                card: 0x191e1b,
+                elevated: 0x232a26,
+                ink: 0xe6f4ec,
+                text: 0xeff5f1,
+                muted: 0xa5b4ab,
+                subtle: 0x7c8c83,
+                accent: 0x68b98e,
+                cta: 0x2d7050,
+                cta_hover: 0x37805d,
+                destructive: 0xe07b77,
             },
-            // 藤 (Fuji) — Refined Twilight Wisteria (#9B91D4 / 桔梗 Kikyo) on midnight Sumi
-            ThemePalette::Fuji => Self {
-                is_light: false,
-                canvas: rgba(0x14141bff),
-                chrome: rgba(0x101016ff),
-                table_header: rgba(0x181721ff),
-                surface_sunken: rgba(0x0e0e14ff),
-                surface: rgba(0x191822f7),
-                surface_card: rgba(0x1f1e2aff),
-                surface_elevated: rgba(0x282636fa),
-                row_selected: rgba(0x9b91d41c),
-                selected_border: rgba(0x9b91d43e),
-                row_hover: rgba(0xeeecfa0c),
-                row_stripe: rgba(0xeeecfa05),
-                border: rgba(0xeeecfa20),
-                divider: rgba(0xeeecfa12),
-                specular: rgba(0xf2f0ff1a),
-                text: rgba(0xf4f3faff),
-                text_muted: rgba(0xa5a2baff),
-                text_subtle: rgba(0x6e6b84ff),
-                chip_bg: rgba(0xeeecfa0e),
-                chip_border: rgba(0xeeecfa1c),
-                accent: rgba(0xa399dcff),
-                accent_soft: rgba(0x9b91d424),
-                accent_border: rgba(0x9b91d456),
-                focus_border: rgba(0xa399dc9e),
-                focus_halo: rgba(0x9b91d426),
-                cta_bg: rgba(0x554b8cff),
-                cta_hover: rgba(0x655aa3ff),
-                cta_border: rgba(0xb7aff04d),
-                cta_text: rgba(0xf6f5fdff),
-                ready: rgba(0xa399dcff),
-                ready_track: rgba(0x9b91d44d),
-                ready_border: rgba(0xa399dc8c),
-                thumb_off: rgba(0xa5a2baff),
-                thumb_on: rgba(0xf4f3faff),
-                pending: rgba(0xdcb064e0),
-                destructive: rgba(0xdc7684ff),
-                destructive_hover: rgba(0xdc76841e),
-                caret: hsla(249.0 / 360.0, 0.48, 0.73, 1.0),
+            // 藤 (Fuji) — Twilight wisteria (#9B91D4 / 桔梗 Kikyo) on midnight Sumi
+            ThemePalette::Fuji => Seed {
+                canvas: 0x14141a,
+                chrome: 0x101015,
+                surface: 0x18181f,
+                card: 0x1c1c24,
+                elevated: 0x282732,
+                ink: 0xeeecfa,
+                text: 0xf2f1f8,
+                muted: 0xadaabe,
+                subtle: 0x858299,
+                accent: 0xa89ee0,
+                cta: 0x5b5195,
+                cta_hover: 0x695ea8,
+                destructive: 0xe07988,
             },
-            // 琥珀 (Kohaku) — Golden Amber (#E0A458 / 朽葉 Kuchiba) on warm neutral Sumi ink
-            ThemePalette::Kohaku => Self {
-                is_light: false,
-                canvas: rgba(0x161513ff),
-                chrome: rgba(0x12110fff),
-                table_header: rgba(0x1b1916ff),
-                surface_sunken: rgba(0x0f0e0cff),
-                surface: rgba(0x1c1a17f7),
-                surface_card: rgba(0x22201cff),
-                surface_elevated: rgba(0x2c2923fa),
-                row_selected: rgba(0xe0a4581a),
-                selected_border: rgba(0xe0a4583c),
-                row_hover: rgba(0xfaf5eb0c),
-                row_stripe: rgba(0xfaf5eb05),
-                border: rgba(0xfaf5eb20),
-                divider: rgba(0xfaf5eb12),
-                specular: rgba(0xfff9ee18),
-                text: rgba(0xfaf7f0ff),
-                text_muted: rgba(0xb3aa9cff),
-                text_subtle: rgba(0x7a7266ff),
-                chip_bg: rgba(0xfaf5eb0e),
-                chip_border: rgba(0xfaf5eb1c),
-                accent: rgba(0xe2a85eff),
-                accent_soft: rgba(0xe0a45822),
-                accent_border: rgba(0xe0a45852),
-                focus_border: rgba(0xe2a85e9e),
-                focus_halo: rgba(0xe0a45824),
-                cta_bg: rgba(0x8f5f25ff),
-                cta_hover: rgba(0xa46e2dff),
-                cta_border: rgba(0xebb9764d),
-                cta_text: rgba(0xfcf8f0ff),
-                ready: rgba(0xe2a85eff),
-                ready_track: rgba(0xe0a4584d),
-                ready_border: rgba(0xe2a85e8c),
-                thumb_off: rgba(0xb3aa9cff),
-                thumb_on: rgba(0xfaf7f0ff),
-                pending: rgba(0xdcb064e0),
-                destructive: rgba(0xdc766eff),
-                destructive_hover: rgba(0xdc766e1e),
-                caret: hsla(34.0 / 360.0, 0.68, 0.63, 1.0),
+            // 琥珀 (Kohaku) — Golden amber (#E0A458 / 朽葉 Kuchiba) on warm Sumi ink
+            ThemePalette::Kohaku => Seed {
+                canvas: 0x161513,
+                chrome: 0x12110f,
+                surface: 0x1a1916,
+                card: 0x1f1d1a,
+                elevated: 0x2b2823,
+                ink: 0xfaf5eb,
+                text: 0xf7f3eb,
+                muted: 0xb6ada0,
+                subtle: 0x8c8478,
+                accent: 0xe2a85e,
+                cta: 0x8f5f25,
+                cta_hover: 0xa06b2b,
+                destructive: 0xe07972,
             },
         }
     }
 
-    fn light_for(palette: ThemePalette) -> Self {
+    fn light_seed(palette: ThemePalette) -> Seed {
         match palette {
-            // 空 (Sora Light) — Crisp Sky Blue on airy Shironeri silk
-            ThemePalette::Sora => Self {
-                is_light: true,
-                canvas: rgba(0xf3f6f9ff),
-                chrome: rgba(0xeaeff4ff),
-                table_header: rgba(0xf0f4f8ff),
-                surface_sunken: rgba(0xe1e8efff),
-                surface: rgba(0xfcfdfef8),
-                surface_card: rgba(0xffffffff),
-                surface_elevated: rgba(0xfffffffa),
-                row_selected: rgba(0x2b82ad16),
-                selected_border: rgba(0x2b82ad38),
-                row_hover: rgba(0x1a28360a),
-                row_stripe: rgba(0x1a283605),
-                border: rgba(0x1a283620),
-                divider: rgba(0x1a283614),
-                specular: rgba(0xffffffcc),
-                text: rgba(0x18222bff),
-                text_muted: rgba(0x566775ff),
-                text_subtle: rgba(0x8393a1ff),
-                chip_bg: rgba(0x1a28360a),
-                chip_border: rgba(0x1a28361a),
-                accent: rgba(0x2b82adff),
-                accent_soft: rgba(0x2b82ad18),
-                accent_border: rgba(0x2b82ad48),
-                focus_border: rgba(0x2b82adb3),
-                focus_halo: rgba(0x2b82ad22),
-                cta_bg: rgba(0x2b82adff),
-                cta_hover: rgba(0x237198ff),
-                cta_border: rgba(0x1c5c7d44),
-                cta_text: rgba(0xffffffff),
-                ready: rgba(0x2b82adff),
-                ready_track: rgba(0x3a91bcff),
-                ready_border: rgba(0x23719866),
-                thumb_off: rgba(0xffffffff),
-                thumb_on: rgba(0xffffffff),
-                pending: rgba(0xb57c24ff),
-                destructive: rgba(0xbe4a50ff),
-                destructive_hover: rgba(0xbe4a5016),
-                caret: hsla(200.0 / 360.0, 0.60, 0.42, 1.0),
+            // 空 (Sora Light) — Sky blue on airy Shironeri silk
+            ThemePalette::Sora => Seed {
+                canvas: 0xf5f7f9,
+                chrome: 0xeef2f5,
+                surface: 0xfdfefe,
+                card: 0xffffff,
+                elevated: 0xffffff,
+                ink: 0x1a2836,
+                text: 0x17202a,
+                muted: 0x4d5d6b,
+                subtle: 0x6c7b88,
+                accent: 0x2b82ad,
+                cta: 0x2b82ad,
+                cta_hover: 0x237198,
+                destructive: 0xbe4a50,
             },
-            // 若竹 (Wakatake Light) — Kyoto Bamboo on crisp Shironeri
-            ThemePalette::Wakatake => Self {
-                is_light: true,
-                canvas: rgba(0xf3f7f4ff),
-                chrome: rgba(0xe9f0ebff),
-                table_header: rgba(0xedf4efff),
-                surface_sunken: rgba(0xdfe9e2ff),
-                surface: rgba(0xfcfefdf8),
-                surface_card: rgba(0xffffffff),
-                surface_elevated: rgba(0xfffffffa),
-                row_selected: rgba(0x367e5916),
-                selected_border: rgba(0x367e5938),
-                row_hover: rgba(0x182b200a),
-                row_stripe: rgba(0x182b2005),
-                border: rgba(0x182b2020),
-                divider: rgba(0x182b2014),
-                specular: rgba(0xffffffcc),
-                text: rgba(0x18241dff),
-                text_muted: rgba(0x556b5eff),
-                text_subtle: rgba(0x82968aff),
-                chip_bg: rgba(0x182b200a),
-                chip_border: rgba(0x182b201a),
-                accent: rgba(0x367e59ff),
-                accent_soft: rgba(0x367e5918),
-                accent_border: rgba(0x367e5948),
-                focus_border: rgba(0x367e59b3),
-                focus_halo: rgba(0x367e5922),
-                cta_bg: rgba(0x367e59ff),
-                cta_hover: rgba(0x2d6c4cff),
-                cta_border: rgba(0x21543a44),
-                cta_text: rgba(0xffffffff),
-                ready: rgba(0x367e59ff),
-                ready_track: rgba(0x46966dff),
-                ready_border: rgba(0x2d6c4c66),
-                thumb_off: rgba(0xffffffff),
-                thumb_on: rgba(0xffffffff),
-                pending: rgba(0xb57c24ff),
-                destructive: rgba(0xbe4c4aff),
-                destructive_hover: rgba(0xbe4c4a16),
-                caret: hsla(149.0 / 360.0, 0.40, 0.35, 1.0),
+            // 若竹 (Wakatake Light) — Kyoto bamboo on crisp Shironeri
+            ThemePalette::Wakatake => Seed {
+                canvas: 0xf5f8f6,
+                chrome: 0xedf2ef,
+                surface: 0xfdfefd,
+                card: 0xffffff,
+                elevated: 0xffffff,
+                ink: 0x182b20,
+                text: 0x17231c,
+                muted: 0x4c6155,
+                subtle: 0x6b7e73,
+                accent: 0x367e59,
+                cta: 0x367e59,
+                cta_hover: 0x2d6c4c,
+                destructive: 0xbe4c4a,
             },
-            // 藤 (Fuji Light) — Soft Wisteria on silk white
-            ThemePalette::Fuji => Self {
-                is_light: true,
-                canvas: rgba(0xf5f4faff),
-                chrome: rgba(0xedeaf5ff),
-                table_header: rgba(0xf1eff8ff),
-                surface_sunken: rgba(0xe4e0f0ff),
-                surface: rgba(0xfdfcfef8),
-                surface_card: rgba(0xffffffff),
-                surface_elevated: rgba(0xfffffffa),
-                row_selected: rgba(0x6559a316),
-                selected_border: rgba(0x6559a338),
-                row_hover: rgba(0x221d380a),
-                row_stripe: rgba(0x221d3805),
-                border: rgba(0x221d3820),
-                divider: rgba(0x221d3814),
-                specular: rgba(0xffffffcc),
-                text: rgba(0x1f1c2bff),
-                text_muted: rgba(0x605b78ff),
-                text_subtle: rgba(0x8d88a3ff),
-                chip_bg: rgba(0x221d380a),
-                chip_border: rgba(0x221d381a),
-                accent: rgba(0x6559a3ff),
-                accent_soft: rgba(0x6559a318),
-                accent_border: rgba(0x6559a348),
-                focus_border: rgba(0x6559a3b3),
-                focus_halo: rgba(0x6559a322),
-                cta_bg: rgba(0x6559a3ff),
-                cta_hover: rgba(0x564b8eff),
-                cta_border: rgba(0x443a7544),
-                cta_text: rgba(0xffffffff),
-                ready: rgba(0x6559a3ff),
-                ready_track: rgba(0x776bb8ff),
-                ready_border: rgba(0x564b8e66),
-                thumb_off: rgba(0xffffffff),
-                thumb_on: rgba(0xffffffff),
-                pending: rgba(0xb57c24ff),
-                destructive: rgba(0xbe4a58ff),
-                destructive_hover: rgba(0xbe4a5816),
-                caret: hsla(250.0 / 360.0, 0.30, 0.49, 1.0),
+            // 藤 (Fuji Light) — Soft wisteria on silk white
+            ThemePalette::Fuji => Seed {
+                canvas: 0xf7f6fa,
+                chrome: 0xf0eef5,
+                surface: 0xfefdff,
+                card: 0xffffff,
+                elevated: 0xffffff,
+                ink: 0x221d38,
+                text: 0x1f1c2b,
+                muted: 0x585370,
+                subtle: 0x7a7591,
+                accent: 0x6559a3,
+                cta: 0x6559a3,
+                cta_hover: 0x564b8e,
+                destructive: 0xbe4a58,
             },
-            // 琥珀 (Kohaku Light) — Golden Amber on warm Shironeri (#FCFAF2)
-            ThemePalette::Kohaku => Self {
-                is_light: true,
-                canvas: rgba(0xf8f5eeff),
-                chrome: rgba(0xf0ebe1ff),
-                table_header: rgba(0xf4f0e7ff),
-                surface_sunken: rgba(0xe8e1d5ff),
-                surface: rgba(0xfefdfaf8),
-                surface_card: rgba(0xffffffff),
-                surface_elevated: rgba(0xfffffffa),
-                row_selected: rgba(0xad702616),
-                selected_border: rgba(0xad702638),
-                row_hover: rgba(0x2b22160a),
-                row_stripe: rgba(0x2b221605),
-                border: rgba(0x2b221620),
-                divider: rgba(0x2b221614),
-                specular: rgba(0xffffffcc),
-                text: rgba(0x241e16ff),
-                text_muted: rgba(0x695f50ff),
-                text_subtle: rgba(0x968c7cff),
-                chip_bg: rgba(0x2b22160a),
-                chip_border: rgba(0x2b22161a),
-                accent: rgba(0xad7026ff),
-                accent_soft: rgba(0xad702618),
-                accent_border: rgba(0xad702648),
-                focus_border: rgba(0xad7026b3),
-                focus_halo: rgba(0xad702622),
-                cta_bg: rgba(0xad7026ff),
-                cta_hover: rgba(0x96601fff),
-                cta_border: rgba(0x784b1544),
-                cta_text: rgba(0xffffffff),
-                ready: rgba(0xad7026ff),
-                ready_track: rgba(0xc48436ff),
-                ready_border: rgba(0x96601f66),
-                thumb_off: rgba(0xffffffff),
-                thumb_on: rgba(0xffffffff),
-                pending: rgba(0xb57c24ff),
-                destructive: rgba(0xbe4a44ff),
-                destructive_hover: rgba(0xbe4a4416),
-                caret: hsla(33.0 / 360.0, 0.64, 0.42, 1.0),
+            // 琥珀 (Kohaku Light) — Golden amber on warm Shironeri (#FCFAF2)
+            ThemePalette::Kohaku => Seed {
+                canvas: 0xf9f7f2,
+                chrome: 0xf3efe7,
+                surface: 0xfffefb,
+                card: 0xffffff,
+                elevated: 0xffffff,
+                ink: 0x2b2216,
+                text: 0x241e16,
+                muted: 0x61574a,
+                subtle: 0x7f7566,
+                accent: 0xad7026,
+                cta: 0xa56a23,
+                cta_hover: 0x905b1b,
+                destructive: 0xbe4a44,
             },
         }
     }
@@ -501,6 +317,16 @@ impl Theme {
             spread_radius: px(0.0),
             inset: true,
         }
+    }
+
+    /// Fill for wells, tracks, and secondary buttons. The focus halo paints underneath its
+    /// element, so a focused control gets the same tone made opaque to keep the accent out.
+    pub fn control_fill(&self, focused: bool) -> Rgba {
+        if !focused {
+            return self.chip_bg;
+        }
+        let ink = Rgba::new(self.chip_bg.red, self.chip_bg.green, self.chip_bg.blue, 1.0);
+        lerp_rgba(self.surface_card, ink, self.chip_bg.alpha)
     }
 
     /// Soft tinted focus ring halo around active form fields and controls.
@@ -555,53 +381,39 @@ impl Theme {
         }
     }
 
-    /// Subtle elevation shadow for active pills & cards.
-    pub fn pill_shadows(&self) -> Vec<BoxShadow> {
+    /// Compact elevation for the transient HUD pill, sized to fit its small canvas.
+    pub fn hud_shadows(&self) -> Vec<BoxShadow> {
         vec![
             BoxShadow {
-                color: if self.is_light {
-                    rgba(0x161c241a)
+                color: rgba(if self.is_light {
+                    0x161c2426
                 } else {
-                    rgba(0x00000044)
-                }
+                    0x05070a80
+                })
                 .into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(3.0),
-                spread_radius: px(0.0),
+                offset: point(px(0.0), px(6.0)),
+                blur_radius: px(18.0),
+                spread_radius: px(-2.0),
                 inset: false,
             },
             self.top_specular_shadow(),
         ]
     }
 
-    /// Subtle tactile keycap bevel shadow.
-    pub fn keycap_shadows(&self) -> Vec<BoxShadow> {
-        vec![
-            BoxShadow {
-                color: if self.is_light {
-                    rgba(0x161c2414)
-                } else {
-                    rgba(0x05070a50)
-                }
-                .into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-            BoxShadow {
-                color: if self.is_light {
-                    rgba(0xffffffaa)
-                } else {
-                    rgba(0xf4f8ff14)
-                }
-                .into(),
-                offset: point(px(0.0), px(1.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(0.0),
-                inset: true,
-            },
-        ]
+    /// Subtle elevation for the active segmented pill, toggle thumb, and swatches.
+    pub fn pill_shadows(&self) -> Vec<BoxShadow> {
+        vec![BoxShadow {
+            color: rgba(if self.is_light {
+                0x161c2424
+            } else {
+                0x00000040
+            })
+            .into(),
+            offset: point(px(0.0), px(1.0)),
+            blur_radius: px(3.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }]
     }
 }
 
@@ -622,6 +434,41 @@ mod tests {
             assert!(
                 !Theme::resolve(palette, ThemeMode::System, WindowAppearance::VibrantDark).is_light
             );
+        }
+    }
+
+    /// WCAG relative-luminance contrast ratio between two opaque colors.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |c: Rgba| {
+            let linear = |v: f32| {
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue)
+        };
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    #[test]
+    fn text_stays_readable_on_every_surface_in_every_palette() {
+        for palette in ThemePalette::ALL {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let t = Theme::resolve(palette, mode, WindowAppearance::Dark);
+                let label = format!("{} {}", palette.label(), mode.label());
+                for surface in [t.surface, t.surface_card, t.canvas, t.chrome] {
+                    assert!(contrast(t.text, surface) >= 12.0, "{label}: text");
+                    assert!(contrast(t.text_muted, surface) >= 5.5, "{label}: muted");
+                    assert!(contrast(t.text_subtle, surface) >= 3.8, "{label}: subtle");
+                }
+                assert!(
+                    contrast(rgba(0xffffffff), t.cta_bg) >= 4.0,
+                    "{label}: button"
+                );
+            }
         }
     }
 }

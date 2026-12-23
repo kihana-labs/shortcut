@@ -162,10 +162,10 @@ mod macos {
         let target = TrayMenuTarget::new();
 
         if let Some(button) = status_item.button(mtm) {
-            let kiana_data = NSData::with_bytes(TRAY_ICON_PNG);
-            let kiana_image = NSImage::initWithData(NSImage::alloc(), &kiana_data);
+            let icon_data = NSData::with_bytes(TRAY_ICON_PNG);
+            let icon_image = NSImage::initWithData(NSImage::alloc(), &icon_data);
 
-            let image_ok = if let Some(image) = kiana_image.or_else(|| {
+            let image_ok = if let Some(image) = icon_image.or_else(|| {
                 let symbol_name = NSString::from_str("command");
                 let accessibility = NSString::from_str("Shortcut");
                 NSImage::imageWithSystemSymbolName_accessibilityDescription(

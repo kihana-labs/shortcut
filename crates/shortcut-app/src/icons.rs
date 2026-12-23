@@ -29,6 +29,8 @@ pub enum VectorIcon {
     Video,
     Window,
     Display,
+    Check,
+    Alert,
 }
 
 impl VectorIcon {
@@ -94,7 +96,7 @@ pub fn render_vector(kind: VectorIcon, size_px: f32, color: Rgba) -> AnyElement 
     canvas(
         |_, _, _| {},
         move |bounds: Bounds<Pixels>, _, window, _| {
-            let stroke_w = (size_px * 0.115).clamp(1.25, 1.8);
+            let stroke_w = (size_px * 0.085).clamp(1.2, 1.6);
             let mut pb = PathBuilder::stroke(px(stroke_w));
             let w = f32::from(bounds.size.width);
             let h = f32::from(bounds.size.height);
@@ -299,6 +301,18 @@ pub fn render_vector(kind: VectorIcon, size_px: f32, color: Rgba) -> AnyElement 
                     pb.line_to(pt(8.0, 13.0));
                     pb.move_to(pt(5.5, 13.0));
                     pb.line_to(pt(10.5, 13.0));
+                }
+                VectorIcon::Check => {
+                    pb.move_to(pt(3.4, 8.4));
+                    pb.line_to(pt(6.6, 11.6));
+                    pb.line_to(pt(12.6, 4.8));
+                }
+                VectorIcon::Alert => {
+                    add_circle(&mut pb, &pt, 8.0, 8.0, 6.0, 28);
+                    pb.move_to(pt(8.0, 4.9));
+                    pb.line_to(pt(8.0, 8.7));
+                    pb.move_to(pt(8.0, 10.7));
+                    pb.line_to(pt(8.0, 11.2));
                 }
             }
 

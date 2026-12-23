@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     Render, Subscription, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div,
-    prelude::*, px, rgba, size,
+    point, prelude::*, px, rgba, size,
 };
 use gpui_ce_elements::editable_text::{
     EditableTextState, StringStorage,
@@ -26,12 +26,13 @@ use crate::updater::{self, CURRENT_VERSION, CheckOutcome, ReleaseUpdate, UpdateS
 
 const SETTINGS_WIDTH: f32 = 820.0;
 const SETTINGS_HEIGHT: f32 = 600.0;
-const PANE_FOOTER_HEIGHT: f32 = 48.0;
-const SIDEBAR_WIDTH: f32 = 184.0;
+const HEADER_HEIGHT: f32 = 52.0;
+const PANE_FOOTER_HEIGHT: f32 = 44.0;
+const SIDEBAR_WIDTH: f32 = 204.0;
 const TABLE_KEY_COL_WIDTH: f32 = 96.0;
 const TABLE_NAME_COL_WIDTH: f32 = 128.0;
 const TABLE_CMD_COL_WIDTH: f32 = 152.0;
-const TABLE_ACTIONS_COL_WIDTH: f32 = 88.0;
+const TABLE_ACTIONS_COL_WIDTH: f32 = 96.0;
 
 const HOTKEY_PRESETS: [(&str, &str); 4] = [
     ("Cmd+Shift+K", "⇧⌘K"),
@@ -233,7 +234,8 @@ pub fn open_or_focus_settings(target_plugin: Option<String>, cx: &mut App) {
         .titlebar(Some(TitlebarOptions {
             title: Some("Shortcut Settings".into()),
             appears_transparent: true,
-            ..Default::default()
+            // Centers the 14px window controls within the custom header.
+            traffic_light_position: Some(point(px(18.0), px((HEADER_HEIGHT - 14.0) * 0.5))),
         }))
         .is_resizable(false)
         .is_minimizable(true);
@@ -1175,43 +1177,14 @@ impl SettingsView {
 
         div()
             .w_full()
+            .h(px(HEADER_HEIGHT))
             .flex_shrink_0()
-            .pt_8()
-            .pb_3()
-            .px_5()
             .bg(t.chrome)
             .border_b_1()
             .border_color(t.divider)
             .flex()
             .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2p5()
-                    .child(ui::kiana_mark(22.0, t))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .line_height(px(16.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.text)
-                                    .child("Shortcut"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .line_height(px(13.0))
-                                    .text_color(t.text_subtle)
-                                    .child("Preferences"),
-                            ),
-                    ),
-            )
+            .justify_center()
             .child(tab_control)
     }
 
@@ -1268,7 +1241,7 @@ impl SettingsView {
             "theme-mode-pill",
             theme_options,
             active_theme_idx,
-            ui::SegmentedStyle::compact_text(68.0, theme_focused),
+            ui::SegmentedStyle::compact(68.0, theme_focused),
             t,
         );
 
@@ -1276,18 +1249,20 @@ impl SettingsView {
             .id("theme-palette-selector")
             .track_focus(&self.general_focus.theme_palette)
             .w_full()
-            .p(px(2.0))
-            .rounded(px(12.0))
+            .p(px(3.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(if palette_focused {
                 t.focus_border
             } else {
                 rgba(0x00000000)
             })
-            .when(palette_focused, move |d| d.shadow(t.focus_halo_shadow()))
+            .when(palette_focused, move |d| {
+                d.bg(t.surface_card).shadow(t.focus_halo_shadow())
+            })
             .flex()
             .items_center()
-            .gap_2();
+            .gap_1();
 
         for (idx, palette) in ThemePalette::ALL.into_iter().enumerate() {
             let is_active = settings.palette == palette;
@@ -1299,24 +1274,13 @@ impl SettingsView {
                     .min_w_0()
                     .px_2p5()
                     .py_2()
-                    .rounded(px(10.0))
-                    .bg(if is_active {
-                        t.row_selected
-                    } else {
-                        t.surface_sunken
-                    })
-                    .border_1()
-                    .border_color(if is_active {
-                        t.accent_border
-                    } else {
-                        t.divider
-                    })
-                    .when(is_active, move |d| d.shadow(vec![t.top_specular_shadow()]))
+                    .rounded(px(8.0))
+                    .when(is_active, move |d| d.bg(t.row_selected))
+                    .when(!is_active, move |d| d.hover(move |s| s.bg(t.row_hover)))
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(t.row_hover))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let mut next = Self::current_settings(cx);
                         next.palette = palette;
@@ -1329,17 +1293,11 @@ impl SettingsView {
                     }))
                     .child(
                         div()
-                            .w(px(22.0))
-                            .h(px(22.0))
+                            .size(px(18.0))
                             .flex_shrink_0()
                             .rounded_full()
-                            .bg(swatch.surface_preview)
-                            .border_1()
-                            .border_color(t.border)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(div().size(px(10.0)).rounded_full().bg(swatch.accent)),
+                            .bg(swatch.accent)
+                            .shadow(t.pill_shadows()),
                     )
                     .child(
                         div()
@@ -1367,11 +1325,7 @@ impl SettingsView {
                                     .child(
                                         div()
                                             .text_size(px(10.5))
-                                            .text_color(if is_active {
-                                                t.accent
-                                            } else {
-                                                t.text_subtle
-                                            })
+                                            .text_color(t.text_subtle)
                                             .child(palette.kanji()),
                                     ),
                             )
@@ -1410,7 +1364,7 @@ impl SettingsView {
             "hotkey-presets-pill",
             preset_options,
             active_preset,
-            ui::SegmentedStyle::compact_mono(76.0, false),
+            ui::SegmentedStyle::compact(76.0, false),
             t,
         );
 
@@ -1436,7 +1390,7 @@ impl SettingsView {
             "timeout-pill",
             timeout_options,
             active_timeout,
-            ui::SegmentedStyle::compact_mono(46.0, timeout_focused),
+            ui::SegmentedStyle::compact(48.0, timeout_focused),
             t,
         );
 
@@ -1445,7 +1399,7 @@ impl SettingsView {
         } else if let Some(err) = hotkey_error {
             err
         } else if is_registered {
-            format!("Active · {}", settings.hotkey)
+            "Active".to_string()
         } else {
             "Not registered — click Record or pick a preset".to_string()
         };
@@ -1453,35 +1407,19 @@ impl SettingsView {
         let hotkey_dot_color = if self.recording_hotkey {
             t.text
         } else if is_registered {
-            t.ready
+            t.accent
         } else {
             t.pending
         };
 
         let record_btn = {
-            let mut btn = div()
-                .id("record-hotkey-btn")
-                .track_focus(&self.general_focus.record_hotkey)
-                .flex_shrink_0()
-                .h(px(32.0))
-                .px_2p5()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(if self.recording_hotkey || record_focused {
-                    t.focus_border
-                } else {
-                    t.chip_border
-                })
-                .bg(if self.recording_hotkey {
-                    t.surface_elevated
-                } else {
-                    t.surface_sunken
-                })
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .hover(move |s| s.bg(t.surface_elevated))
+            let btn = ui::button(
+                "record-hotkey-btn",
+                ui::ButtonStyle::Secondary,
+                self.recording_hotkey || record_focused,
+                t,
+            )
+            .track_focus(&self.general_focus.record_hotkey)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.recording_hotkey = !this.recording_hotkey;
                     this.status_notice = None;
@@ -1489,26 +1427,11 @@ impl SettingsView {
                     cx.notify();
                 }));
 
-            if self.recording_hotkey || record_focused {
-                btn = btn.shadow(t.focus_halo_shadow());
-            }
-
             if self.recording_hotkey {
-                btn.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text)
-                        .child("Press shortcut…"),
-                )
+                btn.text_color(t.text).child("Press shortcut…")
             } else {
-                btn.child(ui::kbd(hotkey_display, t)).child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_muted)
-                        .child("Record"),
-                )
+                btn.child(div().text_color(t.text).child(hotkey_display))
+                    .child("Record")
             }
         };
 
@@ -1528,521 +1451,143 @@ impl SettingsView {
                     .max_w(px(680.0))
                     .flex()
                     .flex_col()
-                    .gap_5()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(ui::section_eyebrow("Shortcut", t))
-                            .child(
+                    .gap_6()
+                    .child(settings_group(
+                        "Shortcut",
+                        ui::card(t)
+                            .child(ui::setting_row(
+                                "Toggle Launcher",
                                 div()
-                                    .p_4()
-                                    .rounded(px(16.0))
-                                    .bg(t.surface_card)
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .shadow(vec![t.top_specular_shadow()])
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3p5()
-                                    .child(
-                                        div()
-                                            .w_full()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_1()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child("Toggle Launcher"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex()
-                                                            .items_center()
-                                                            .gap_1p5()
-                                                            .min_w_0()
-                                                            .child(
-                                                                div()
-                                                                    .size(px(6.0))
-                                                                    .flex_shrink_0()
-                                                                    .rounded_full()
-                                                                    .bg(hotkey_dot_color),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .text_xs()
-                                                                    .text_color(t.text_muted)
-                                                                    .truncate()
-                                                                    .min_w_0()
-                                                                    .child(hotkey_status_text),
-                                                            ),
-                                                    ),
-                                            )
-                                            .child(record_btn),
-                                    )
-                                    .child(
-                                        div()
-                                            .pt_3()
-                                            .border_t_1()
-                                            .border_color(t.divider)
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(t.text_subtle)
-                                                    .child("Quick presets"),
-                                            )
-                                            .child(presets_row),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(ui::section_eyebrow("Appearance & Behavior", t))
-                            .child(
-                                div()
-                                    .px_4()
-                                    .py_1()
-                                    .rounded(px(16.0))
-                                    .bg(t.surface_card)
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .shadow(vec![t.top_specular_shadow()])
-                                    .flex()
-                                    .flex_col()
-                                    .child(
-                                        div()
-                                            .py_3()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child("Theme"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(t.text_subtle)
-                                                            .child("Match macOS or choose Light / Dark"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("theme-mode-selector")
-                                                    .track_focus(&self.general_focus.theme_mode)
-                                                    .flex_shrink_0()
-                                                    .child(theme_control),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .pb_3()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(t.text_subtle)
-                                                    .child("Color palette (Nippon Colors)"),
-                                            )
-                                            .child(palette_row),
-                                    )
-                                    .child(div().h(px(1.0)).w_full().bg(t.divider))
-                                    .child(
-                                        div()
-                                            .py_3()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child("Hide when unfocused"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(t.text_subtle)
-                                                            .child("Tuck away when switching apps"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("toggle-hide-blur")
-                                                    .track_focus(&self.general_focus.hide_on_blur)
-                                                    .flex_shrink_0()
-                                                    .cursor_pointer()
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        let mut next = Self::current_settings(cx);
-                                                        next.hide_on_blur = !next.hide_on_blur;
-                                                        this.persist_and_propagate(next, cx);
-                                                    }))
-                                                    .child(ui::toggle_switch(
-                                                        "toggle-hide-blur-spring",
-                                                        hide_on_blur,
-                                                        hide_focused,
-                                                        t,
-                                                    )),
-                                            ),
-                                    )
-                                    .child(div().h(px(1.0)).w_full().bg(t.divider))
-                                    .child(
-                                        div()
-                                            .py_3()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child("Visible Results"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(t.text_subtle)
-                                                            .child("Rows shown before scrolling (3–12)"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("max-results-stepper")
-                                                    .track_focus(&self.general_focus.max_results)
-                                                    .flex_shrink_0()
-                                                    .h(px(28.0))
-                                                    .rounded(px(8.0))
-                                                    .bg(t.surface_sunken)
-                                                    .border_1()
-                                                    .border_color(if results_focused {
-                                                        t.focus_border
-                                                    } else {
-                                                        t.chip_border
-                                                    })
-                                                    .when(results_focused, move |d| {
-                                                        d.shadow(t.focus_halo_shadow())
-                                                    })
-                                                    .overflow_hidden()
-                                                    .flex()
-                                                    .items_center()
-                                                    .child(
-                                                        div()
-                                                            .id("results-dec")
-                                                            .w(px(28.0))
-                                                            .h_full()
-                                                            .rounded_l(px(7.0))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_xs()
-                                                            .text_color(t.text_muted)
-                                                            .cursor_pointer()
-                                                            .hover(move |s| {
-                                                                s.bg(t.row_selected)
-                                                                    .text_color(t.text)
-                                                            })
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    let mut next =
-                                                                        Self::current_settings(cx);
-                                                                    next.max_visible_results = next
-                                                                        .max_visible_results()
-                                                                        .saturating_sub(1)
-                                                                        .max(3);
-                                                                    this.persist_and_propagate(
-                                                                        next, cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child(icons::render_vector(
-                                                                VectorIcon::Minus,
-                                                                12.0,
-                                                                t.text_muted,
-                                                            )),
-                                                    )
-                                                    .child(div().w(px(1.0)).h_full().bg(t.divider))
-                                                    .child(
-                                                        div()
-                                                            .w(px(34.0))
-                                                            .text_center()
-                                                            .font_family(ui::MONO_FONT)
-                                                            .text_size(px(11.5))
-                                                            .line_height(px(14.0))
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child(max_results.to_string()),
-                                                    )
-                                                    .child(div().w(px(1.0)).h_full().bg(t.divider))
-                                                    .child(
-                                                        div()
-                                                            .id("results-inc")
-                                                            .w(px(28.0))
-                                                            .h_full()
-                                                            .rounded_r(px(7.0))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .text_xs()
-                                                            .text_color(t.text_muted)
-                                                            .cursor_pointer()
-                                                            .hover(move |s| {
-                                                                s.bg(t.row_selected)
-                                                                    .text_color(t.text)
-                                                            })
-                                                            .on_click(cx.listener(
-                                                                |this, _, _, cx| {
-                                                                    let mut next =
-                                                                        Self::current_settings(cx);
-                                                                    next.max_visible_results =
-                                                                        (next.max_visible_results()
-                                                                            + 1)
-                                                                            .min(12);
-                                                                    this.persist_and_propagate(
-                                                                        next, cx,
-                                                                    );
-                                                                },
-                                                            ))
-                                                            .child(icons::render_vector(
-                                                                VectorIcon::Plus,
-                                                                12.0,
-                                                                t.text_muted,
-                                                            )),
-                                                    ),
-                                            ),
-                                    )
-                                    .child(div().h(px(1.0)).w_full().bg(t.divider))
-                                    .child(
-                                        div()
-                                            .py_3()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_3()
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .gap_0p5()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .font_weight(FontWeight::MEDIUM)
-                                                            .text_color(t.text)
-                                                            .child("Script Timeout"),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_xs()
-                                                            .text_color(t.text_subtle)
-                                                            .child("Stop slow script plugins automatically"),
-                                                    ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("timeout-selector")
-                                                    .track_focus(&self.general_focus.script_timeout)
-                                                    .flex_shrink_0()
-                                                    .child(timeout_row),
-                                            ),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(ui::section_eyebrow("Storage", t))
-                            .child(
-                                div()
-                                    .px_4()
-                                    .py_3()
-                                    .rounded(px(16.0))
-                                    .bg(t.surface_card)
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .shadow(vec![t.top_specular_shadow()])
                                     .flex()
                                     .items_center()
-                                    .justify_between()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .flex_1()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_0p5()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(t.text_muted)
-                                                    .child("Config Folder"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(ui::MONO_FONT)
-                                                    .text_size(px(11.5))
-                                                    .text_color(t.text_subtle)
-                                                    .truncate()
-                                                    .child(config_dir.clone()),
-                                            ),
+                                    .gap_1p5()
+                                    .min_w_0()
+                                    .child(ui::status_dot(hotkey_dot_color))
+                                    .child(div().min_w_0().truncate().child(hotkey_status_text)),
+                                record_btn,
+                                t,
+                            ))
+                            .child(divider(t))
+                            .child(ui::setting_row(
+                                "Presets",
+                                "Common launcher shortcuts",
+                                presets_row,
+                                t,
+                            )),
+                        t,
+                    ))
+                    .child(settings_group(
+                        "Appearance",
+                        ui::card(t)
+                            .child(ui::setting_row(
+                                "Theme",
+                                "Match macOS or choose Light / Dark",
+                                div()
+                                    .id("theme-mode-selector")
+                                    .track_focus(&self.general_focus.theme_mode)
+                                    .child(theme_control),
+                                t,
+                            ))
+                            .child(divider(t))
+                            .child(div().p(px(5.0)).child(palette_row)),
+                        t,
+                    ))
+                    .child(settings_group(
+                        "Behavior",
+                        ui::card(t)
+                            .child(ui::setting_row(
+                                "Hide when unfocused",
+                                "Tuck away when switching apps",
+                                div()
+                                    .id("toggle-hide-blur")
+                                    .track_focus(&self.general_focus.hide_on_blur)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let mut next = Self::current_settings(cx);
+                                        next.hide_on_blur = !next.hide_on_blur;
+                                        this.persist_and_propagate(next, cx);
+                                    }))
+                                    .child(ui::toggle_switch(
+                                        "toggle-hide-blur-spring",
+                                        hide_on_blur,
+                                        hide_focused,
+                                        t,
+                                    )),
+                                t,
+                            ))
+                            .child(divider(t))
+                            .child(ui::setting_row(
+                                "Visible Results",
+                                "Rows shown before scrolling (3–12)",
+                                self.render_results_stepper(max_results, results_focused, cx),
+                                t,
+                            ))
+                            .child(divider(t))
+                            .child(ui::setting_row(
+                                "Script Timeout",
+                                "Stop slow script plugins automatically",
+                                div()
+                                    .id("timeout-selector")
+                                    .track_focus(&self.general_focus.script_timeout)
+                                    .child(timeout_row),
+                                t,
+                            )),
+                        t,
+                    ))
+                    .child(settings_group(
+                        "Storage",
+                        ui::card(t).child(ui::setting_row(
+                            "Config Folder",
+                            div()
+                                .font_family(ui::MONO_FONT)
+                                .text_size(px(11.0))
+                                .truncate()
+                                .child(config_dir.clone()),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    ui::button(
+                                        "copy-config-path",
+                                        ui::ButtonStyle::Secondary,
+                                        copy_focused,
+                                        t,
                                     )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .id("copy-config-path")
-                                                    .track_focus(&self.general_focus.copy_path)
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .rounded(px(7.0))
-                                                    .bg(t.chip_bg)
-                                                    .border_1()
-                                                    .border_color(if copy_focused {
-                                                        t.focus_border
-                                                    } else {
-                                                        t.chip_border
-                                                    })
-                                                    .when(copy_focused, move |d| {
-                                                        d.shadow(t.focus_halo_shadow())
-                                                    })
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(t.text_muted)
-                                                    .cursor_pointer()
-                                                    .hover(move |s| {
-                                                        s.bg(t.row_selected).text_color(t.text)
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            cx.write_to_clipboard(
-                                                                gpui::ClipboardItem::new_string(
-                                                                    config_dir.clone(),
-                                                                ),
-                                                            );
-                                                            this.status_notice = Some((
-                                                                "Copied storage path to clipboard"
-                                                                    .into(),
-                                                                true,
-                                                            ));
-                                                            cx.notify();
-                                                        },
-                                                    ))
-                                                    .child("Copy Path"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id("open-config-folder")
-                                                    .track_focus(&self.general_focus.open_folder)
-                                                    .px_2p5()
-                                                    .py_1p5()
-                                                    .rounded(px(7.0))
-                                                    .bg(t.chip_bg)
-                                                    .border_1()
-                                                    .border_color(if open_folder_focused {
-                                                        t.focus_border
-                                                    } else {
-                                                        t.chip_border
-                                                    })
-                                                    .when(open_folder_focused, move |d| {
-                                                        d.shadow(t.focus_halo_shadow())
-                                                    })
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(t.text_muted)
-                                                    .cursor_pointer()
-                                                    .hover(move |s| {
-                                                        s.bg(t.row_selected).text_color(t.text)
-                                                    })
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            let _ = std::fs::create_dir_all(
-                                                                &config_dir_for_open,
-                                                            );
-                                                            if let Err(err) =
-                                                                shortcut_core::execute_os_effect(
-                                                                    &HostSideEffect::OpenPath(
-                                                                        config_dir_for_open.clone(),
-                                                                    ),
-                                                                )
-                                                            {
-                                                                this.status_notice =
-                                                                    Some((err, false));
-                                                                cx.notify();
-                                                            }
-                                                        },
-                                                    ))
-                                                    .child("Open in Finder")
-                                                    .child(icons::render_vector(
-                                                        VectorIcon::ArrowUpRight,
-                                                        11.0,
-                                                        t.text_subtle,
-                                                    )),
-                                            ),
-                                    ),
-                            ),
-                    )
+                                    .track_focus(&self.general_focus.copy_path)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                            config_dir.clone(),
+                                        ));
+                                        this.status_notice =
+                                            Some(("Copied storage path to clipboard".into(), true));
+                                        cx.notify();
+                                    }))
+                                    .child("Copy Path"),
+                                )
+                                .child(
+                                    ui::button(
+                                        "open-config-folder",
+                                        ui::ButtonStyle::Secondary,
+                                        open_folder_focused,
+                                        t,
+                                    )
+                                    .track_focus(&self.general_focus.open_folder)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let _ = std::fs::create_dir_all(&config_dir_for_open);
+                                        if let Err(err) = shortcut_core::execute_os_effect(
+                                            &HostSideEffect::OpenPath(config_dir_for_open.clone()),
+                                        ) {
+                                            this.status_notice = Some((err, false));
+                                            cx.notify();
+                                        }
+                                    }))
+                                    .child("Open in Finder"),
+                                ),
+                            t,
+                        )),
+                        t,
+                    ))
                     .child(self.render_updates_card(update_state, update_focused, cx))
                     .child(
                         div()
@@ -2052,7 +1597,7 @@ impl SettingsView {
                             .items_center()
                             .justify_center()
                             .gap_2p5()
-                            .child(ui::kiana_avatar(30.0, t))
+                            .child(ui::kihana_logo(t))
                             .child(
                                 div()
                                     .text_xs()
@@ -2067,7 +1612,6 @@ impl SettingsView {
             .h(px(PANE_FOOTER_HEIGHT))
             .flex_shrink_0()
             .px_5()
-            .bg(t.chrome)
             .border_t_1()
             .border_color(t.divider)
             .flex()
@@ -2095,6 +1639,65 @@ impl SettingsView {
             .into_any_element()
     }
 
+    /// `−  N  +` stepper for the number of launcher rows shown before scrolling.
+    fn render_results_stepper(
+        &self,
+        value: usize,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let t = self.theme;
+        let step = |id: &'static str, icon: VectorIcon, delta: isize, cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .w(px(28.0))
+                .h_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(t.row_selected))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let mut next = Self::current_settings(cx);
+                    next.max_visible_results = next
+                        .max_visible_results()
+                        .saturating_add_signed(delta)
+                        .clamp(3, 12);
+                    this.persist_and_propagate(next, cx);
+                }))
+                .child(icons::render_vector(icon, 12.0, t.text_muted))
+        };
+
+        div()
+            .id("max-results-stepper")
+            .track_focus(&self.general_focus.max_results)
+            .h(px(28.0))
+            .p(px(2.0))
+            .rounded(px(8.0))
+            .bg(t.control_fill(focused))
+            .border_1()
+            .border_color(if focused {
+                t.focus_border
+            } else {
+                rgba(0x00000000)
+            })
+            .when(focused, move |d| d.shadow(t.focus_halo_shadow()))
+            .flex()
+            .items_center()
+            .child(step("results-dec", VectorIcon::Minus, -1, cx))
+            .child(
+                div()
+                    .w(px(28.0))
+                    .text_center()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text)
+                    .child(value.to_string()),
+            )
+            .child(step("results-inc", VectorIcon::Plus, 1, cx))
+    }
+
     fn render_updates_card(
         &self,
         update_state: UpdateState,
@@ -2115,7 +1718,7 @@ impl SettingsView {
                 t.text_muted,
             ),
             UpdateState::UpToDate => (
-                t.ready,
+                t.accent,
                 "You’re running the latest version".to_string(),
                 t.text_muted,
             ),
@@ -2128,29 +1731,20 @@ impl SettingsView {
             UpdateState::Error(err) => (t.destructive, err.clone(), t.destructive),
         };
 
+        let action = |style: ui::ButtonStyle| {
+            ui::button("update-action-btn", style, update_focused, t)
+                .track_focus(&self.general_focus.check_updates)
+        };
         let controls: AnyElement = match update_state {
             UpdateState::Available(rel) => {
                 let notes_url = rel.html_url.clone();
                 let install_label = format!("Update to v{}", rel.version);
                 div()
-                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("update-release-notes")
-                            .px_2p5()
-                            .py_1p5()
-                            .rounded(px(7.0))
-                            .bg(t.chip_bg)
-                            .border_1()
-                            .border_color(t.chip_border)
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.row_selected).text_color(t.text))
+                        ui::button("update-release-notes", ui::ButtonStyle::Secondary, false, t)
                             .on_click(move |_, _, _| {
                                 let _ = shortcut_core::execute_os_effect(
                                     &HostSideEffect::OpenUrl(notes_url.clone()),
@@ -2159,25 +1753,7 @@ impl SettingsView {
                             .child("Notes"),
                     )
                     .child(
-                        div()
-                            .id("update-action-btn")
-                            .track_focus(&self.general_focus.check_updates)
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(7.0))
-                            .bg(t.cta_bg)
-                            .border_1()
-                            .border_color(if update_focused {
-                                t.focus_border
-                            } else {
-                                t.cta_border
-                            })
-                            .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.cta_text)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.cta_hover))
+                        action(ui::ButtonStyle::Primary)
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 start_update_install(rel.clone(), cx);
                             }))
@@ -2185,129 +1761,40 @@ impl SettingsView {
                     )
                     .into_any_element()
             }
-            UpdateState::Checking => div()
-                .id("update-action-btn")
-                .track_focus(&self.general_focus.check_updates)
-                .flex_shrink_0()
-                .px_2p5()
-                .py_1p5()
-                .rounded(px(7.0))
-                .bg(t.surface_sunken)
-                .border_1()
-                .border_color(if update_focused {
-                    t.focus_border
-                } else {
-                    t.divider
-                })
-                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_subtle)
+            UpdateState::Checking => action(ui::ButtonStyle::Secondary)
+                .cursor_default()
                 .child("Checking…")
                 .into_any_element(),
-            UpdateState::Installing { .. } => div()
-                .id("update-action-btn")
-                .track_focus(&self.general_focus.check_updates)
-                .flex_shrink_0()
-                .px_2p5()
-                .py_1p5()
-                .rounded(px(7.0))
-                .bg(t.surface_sunken)
-                .border_1()
-                .border_color(if update_focused {
-                    t.focus_border
-                } else {
-                    t.divider
-                })
-                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_subtle)
+            UpdateState::Installing { .. } => action(ui::ButtonStyle::Secondary)
+                .cursor_default()
                 .child("Updating…")
                 .into_any_element(),
-            UpdateState::Idle | UpdateState::UpToDate | UpdateState::Error(_) => div()
-                .id("update-action-btn")
-                .track_focus(&self.general_focus.check_updates)
-                .flex_shrink_0()
-                .px_2p5()
-                .py_1p5()
-                .rounded(px(7.0))
-                .bg(t.chip_bg)
-                .border_1()
-                .border_color(if update_focused {
-                    t.focus_border
-                } else {
-                    t.chip_border
-                })
-                .when(update_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(t.text_muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(t.row_selected).text_color(t.text))
-                .on_click(cx.listener(|_, _, _, cx| {
-                    start_update_check(false, cx);
-                }))
-                .child("Check for Updates")
-                .into_any_element(),
+            UpdateState::Idle | UpdateState::UpToDate | UpdateState::Error(_) => {
+                action(ui::ButtonStyle::Secondary)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        start_update_check(false, cx);
+                    }))
+                    .child("Check for Updates")
+                    .into_any_element()
+            }
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(ui::section_eyebrow("Updates", t))
-            .child(
+        settings_group(
+            "Updates",
+            ui::card(t).child(ui::setting_row(
+                format!("Shortcut v{CURRENT_VERSION}"),
                 div()
-                    .px_4()
-                    .py_3()
-                    .rounded(px(16.0))
-                    .bg(t.surface_card)
-                    .border_1()
-                    .border_color(t.divider)
-                    .shadow(vec![t.top_specular_shadow()])
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.text)
-                                    .child(format!("Shortcut v{CURRENT_VERSION}")),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .size(px(6.0))
-                                            .flex_shrink_0()
-                                            .rounded_full()
-                                            .bg(dot_color),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .text_color(status_color)
-                                            .min_w_0()
-                                            .child(status_text),
-                                    ),
-                            ),
-                    )
-                    .child(controls),
-            )
+                    .gap_1p5()
+                    .min_w_0()
+                    .child(ui::status_dot(dot_color))
+                    .child(div().text_color(status_color).min_w_0().child(status_text)),
+                controls,
+                t,
+            )),
+            t,
+        )
     }
 
     fn render_plugins_tab(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2318,15 +1805,15 @@ impl SettingsView {
             .as_deref()
             .and_then(|id| self.plugins.iter().position(|p| p.id == id));
 
-        let mut rows = div().relative().flex().flex_col().gap(px(4.0));
+        let mut rows = div().relative().flex().flex_col().gap(px(2.0));
 
         if let Some(active_idx) = selected_sidebar_idx {
             rows = rows.child(ui::animated_selection_highlight(
                 "plugins-sidebar-highlight",
                 active_idx,
-                34.0,
-                4.0,
-                10.0,
+                32.0,
+                2.0,
+                7.0,
                 t,
             ));
         }
@@ -2334,14 +1821,19 @@ impl SettingsView {
         for (idx, plugin) in self.plugins.iter().enumerate() {
             let is_selected = self.selected_plugin_id.as_deref() == Some(plugin.id.as_str());
             let plugin_id = plugin.id.clone();
-            let dot_color = if plugin.enabled { t.ready } else { t.text_subtle };
+            // Borrow the icon of the plugin's first command so the sidebar matches the launcher.
+            let icon = plugin
+                .commands
+                .iter()
+                .find_map(|cmd| cmd.icon.clone())
+                .unwrap_or_else(|| "·".to_string());
 
             rows = rows.child(
                 div()
                     .id(("plugin-nav", idx))
-                    .h(px(34.0))
-                    .px_3()
-                    .rounded(px(10.0))
+                    .h(px(32.0))
+                    .px_2()
+                    .rounded(px(7.0))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -2362,13 +1854,8 @@ impl SettingsView {
                             .items_center()
                             .gap_2()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .size(px(5.5))
-                                    .flex_shrink_0()
-                                    .rounded_full()
-                                    .bg(dot_color),
-                            )
+                            .when(!plugin.enabled, |d| d.opacity(0.55))
+                            .child(ui::row_icon(&icon, is_selected && plugin.enabled, t))
                             .child(
                                 div()
                                     .text_xs()
@@ -2378,18 +1865,15 @@ impl SettingsView {
                                     .child(plugin.name.clone()),
                             ),
                     )
-                    .child(
-                        div()
-                            .font_family(ui::MONO_FONT)
-                            .text_size(px(10.5))
-                            .text_color(if is_selected {
-                                t.text_muted
-                            } else {
-                                t.text_subtle
-                            })
-                            .flex_shrink_0()
-                            .child(plugin.commands.len().to_string()),
-                    ),
+                    .when(!plugin.enabled, |d| {
+                        d.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.0))
+                                .text_color(t.text_subtle)
+                                .child("Off"),
+                        )
+                    }),
             );
         }
 
@@ -2398,17 +1882,7 @@ impl SettingsView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px_2p5()
-            .py_3()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .px_2()
-                    .pb_1p5()
-                    .child(ui::section_eyebrow("Installed", t)),
-            )
+            .p_2p5()
             .child(rows);
 
         let sidebar = div()
@@ -2431,23 +1905,10 @@ impl SettingsView {
                     .flex()
                     .items_center()
                     .child(
-                        div()
-                            .id("reload-all-plugins")
+                        ui::button("reload-all-plugins", ui::ButtonStyle::Ghost, false, t)
                             .w_full()
-                            .h(px(30.0))
-                            .px_2p5()
-                            .rounded(px(7.0))
-                            .bg(t.chip_bg)
-                            .border_1()
-                            .border_color(t.chip_border)
-                            .flex()
-                            .items_center()
+                            .px_2()
                             .justify_between()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.row_selected).text_color(t.text))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reload_all_plugins(window, cx);
                             }))
@@ -2531,21 +1992,15 @@ impl SettingsView {
                             .gap_2()
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(15.0))
+                                    .line_height(px(20.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(t.text)
                                     .child(plugin.name.clone()),
                             )
                             .child(
                                 div()
-                                    .px_1p5()
-                                    .py_0p5()
-                                    .rounded(px(5.0))
-                                    .bg(t.chip_bg)
-                                    .border_1()
-                                    .border_color(t.divider)
-                                    .font_family(ui::MONO_FONT)
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.0))
                                     .text_color(t.text_subtle)
                                     .child(format!("v{}", plugin.version)),
                             ),
@@ -2579,13 +2034,6 @@ impl SettingsView {
                         ));
                         this.persist_and_propagate(next, cx);
                     }))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if is_enabled { t.text_muted } else { t.text_subtle })
-                            .child(if is_enabled { "Enabled" } else { "Disabled" }),
-                    )
                     .child(ui::toggle_switch(
                         gpui::SharedString::from(format!("plugin-enabled-spring:{}", plugin.id)),
                         is_enabled,
@@ -2618,7 +2066,7 @@ impl SettingsView {
             body = body.child(self.render_commands_section(&plugin.commands));
         }
 
-        // Aligned bottom hint bar matching the sidebar footer height (48px)
+        // Aligned bottom hint bar matching the sidebar footer height
         let has_collection = plugin
             .settings_schema
             .as_ref()
@@ -2633,13 +2081,11 @@ impl SettingsView {
         if has_collection {
             hints = hints.child(ui::kbd_hint("⌘N", "New item", t));
         }
-        hints = hints.child(ui::kbd_hint("⌘R", "Reload", t));
 
         let sticky_footer = div()
             .h(px(PANE_FOOTER_HEIGHT))
             .flex_shrink_0()
             .px_5()
-            .bg(t.chrome)
             .border_t_1()
             .border_color(t.divider)
             .flex()
@@ -2692,21 +2138,8 @@ impl SettingsView {
                     .items_center()
                     .gap_2p5()
                     .child(
-                        div()
-                            .id("editor-back-btn")
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .bg(t.chip_bg)
-                            .border_1()
-                            .border_color(t.divider)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .text_color(t.text_muted)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.row_selected).text_color(t.text))
+                        ui::button("editor-back-btn", ui::ButtonStyle::Secondary, false, t)
+                            .px_2p5()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_collection_editor(window, cx);
                             }))
@@ -2757,22 +2190,11 @@ impl SettingsView {
             };
 
             let field_box: AnyElement = if spec.multiline {
-                div()
+                ui::text_well(is_focused, t)
                     .w_full()
                     .h(px(148.0))
                     .px_3()
                     .py_2p5()
-                    .rounded(px(10.0))
-                    .overflow_hidden()
-                    .bg(t.surface_sunken)
-                    .border_1()
-                    .border_color(if is_focused {
-                        t.focus_border
-                    } else {
-                        t.chip_border
-                    })
-                    .when(is_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                    .flex()
                     .child(
                         text_area(("collection-field", idx))
                             .state(input.downgrade())
@@ -2788,21 +2210,10 @@ impl SettingsView {
                     )
                     .into_any_element()
             } else {
-                div()
+                ui::text_well(is_focused, t)
                     .w_full()
                     .h(px(36.0))
                     .px_3()
-                    .rounded(px(10.0))
-                    .overflow_hidden()
-                    .bg(t.surface_sunken)
-                    .border_1()
-                    .border_color(if is_focused {
-                        t.focus_border
-                    } else {
-                        t.chip_border
-                    })
-                    .when(is_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                    .flex()
                     .items_center()
                     .child(
                         text_input(("collection-field", idx))
@@ -2838,13 +2249,12 @@ impl SettingsView {
             );
         }
 
-        // Sticky bottom action bar aligned pixel-for-pixel with the sidebar footer (48px)
+        // Sticky bottom action bar aligned with the sidebar footer
         let save_key_hint = if has_multiline { "⌘Enter" } else { "Enter" };
         let footer = div()
             .h(px(PANE_FOOTER_HEIGHT))
             .flex_shrink_0()
             .px_5()
-            .bg(t.chrome)
             .border_t_1()
             .border_color(t.divider)
             .flex()
@@ -2867,43 +2277,19 @@ impl SettingsView {
                     .items_center()
                     .gap_2()
                     .child(
-                        div()
-                            .id("collection-cancel-btn")
-                            .h(px(30.0))
-                            .px_3p5()
-                            .rounded_full()
-                            .bg(t.chip_bg)
-                            .border_1()
-                            .border_color(t.chip_border)
-                            .flex()
-                            .items_center()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(t.text_muted)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.row_selected).text_color(t.text))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.close_collection_editor(window, cx);
-                            }))
-                            .child("Cancel"),
+                        ui::button(
+                            "collection-cancel-btn",
+                            ui::ButtonStyle::Secondary,
+                            false,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.close_collection_editor(window, cx);
+                        }))
+                        .child("Cancel"),
                     )
                     .child(
-                        div()
-                            .id("collection-save-btn")
-                            .h(px(30.0))
-                            .px_4()
-                            .rounded_full()
-                            .bg(t.cta_bg)
-                            .border_1()
-                            .border_color(t.cta_border)
-                            .shadow(vec![t.top_specular_shadow()])
-                            .flex()
-                            .items_center()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.cta_text)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(t.cta_hover))
+                        ui::button("collection-save-btn", ui::ButtonStyle::Primary, false, t)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.submit_collection_editor(window, cx);
                             }))
@@ -2934,16 +2320,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = self.theme;
-        let mut card = div()
-            .rounded(px(12.0))
-            .bg(t.surface_card)
-            .border_1()
-            .border_color(t.divider)
-            .shadow(vec![t.top_specular_shadow()])
-            .px_4()
-            .py_1()
-            .flex()
-            .flex_col();
+        let mut card = ui::card(t);
 
         for (idx, field) in fields.iter().enumerate() {
             let pid = plugin_id.to_string();
@@ -2989,7 +2366,7 @@ impl SettingsView {
                         pill_key,
                         seg_options,
                         active_opt,
-                        ui::SegmentedStyle::compact_text(seg_w, false),
+                        ui::SegmentedStyle::compact(seg_w, false),
                         t,
                     )
                 }
@@ -3003,21 +2380,10 @@ impl SettingsView {
                             .items_center()
                             .gap_1p5()
                             .child(
-                                div()
+                                ui::text_well(is_focused, t)
                                     .w(px(184.0))
-                                    .h(px(30.0))
+                                    .h(px(28.0))
                                     .px_2p5()
-                                    .rounded(px(7.0))
-                                    .overflow_hidden()
-                                    .bg(t.surface_sunken)
-                                    .border_1()
-                                    .border_color(if is_focused {
-                                        t.focus_border
-                                    } else {
-                                        t.chip_border
-                                    })
-                                    .when(is_focused, move |d| d.shadow(t.focus_halo_shadow()))
-                                    .flex()
                                     .items_center()
                                     .child(
                                         text_input(("scalar-text", idx))
@@ -3035,27 +2401,17 @@ impl SettingsView {
                                     ),
                             )
                             .child(
-                                div()
-                                    .id(("scalar-save", idx))
-                                    .h(px(30.0))
-                                    .px_2p5()
-                                    .rounded(px(7.0))
-                                    .bg(t.cta_bg)
-                                    .border_1()
-                                    .border_color(t.cta_border)
-                                    .shadow(vec![t.top_specular_shadow()])
-                                    .flex()
-                                    .items_center()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.cta_text)
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(t.cta_hover))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        let val = input_for_save.read(cx).as_str().to_string();
-                                        this.save_scalar_setting(&pid, &key, &val, window, cx);
-                                    }))
-                                    .child("Save"),
+                                ui::button(
+                                    ("scalar-save", idx),
+                                    ui::ButtonStyle::Secondary,
+                                    false,
+                                    t,
+                                )
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    let val = input_for_save.read(cx).as_str().to_string();
+                                    this.save_scalar_setting(&pid, &key, &val, window, cx);
+                                }))
+                                .child("Save"),
                             )
                             .into_any_element()
                     } else {
@@ -3064,34 +2420,15 @@ impl SettingsView {
                 }
             };
 
-            card = card.child(
-                div()
-                    .py_3()
-                    .when(idx > 0, move |d| d.border_t_1().border_color(t.divider))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(t.text)
-                                    .child(field.label.clone()),
-                            )
-                            .when_some(field.description.clone(), |d, desc| {
-                                d.child(div().text_xs().text_color(t.text_subtle).child(desc))
-                            }),
-                    )
-                    .child(control),
-            );
+            if idx > 0 {
+                card = card.child(divider(t));
+            }
+            card = card.child(ui::setting_row(
+                field.label.clone(),
+                field.description.clone().unwrap_or_default(),
+                control,
+                t,
+            ));
         }
 
         card.into_any_element()
@@ -3113,42 +2450,10 @@ impl SettingsView {
             .items_center()
             .justify_between()
             .gap_2()
+            .child(ui::section_heading(collection.title.clone(), t))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(ui::section_eyebrow(collection.title.clone(), t))
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded(px(5.0))
-                            .bg(t.chip_bg)
-                            .font_family(ui::MONO_FONT)
-                            .text_size(px(10.5))
-                            .text_color(t.text_subtle)
-                            .child(format!("{}", collection.items.len())),
-                    ),
-            )
-            .child(
-                div()
-                    .id("collection-add-btn")
-                    .h(px(28.0))
-                    .px_3p5()
-                    .rounded_full()
-                    .bg(t.cta_bg)
-                    .border_1()
-                    .border_color(t.cta_border)
-                    .shadow(vec![t.top_specular_shadow()])
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.cta_text)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(t.cta_hover))
+                ui::button("collection-add-btn", ui::ButtonStyle::Primary, false, t)
+                    .pl_2p5()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.start_collection_editor(
                             pid_add.clone(),
@@ -3159,7 +2464,12 @@ impl SettingsView {
                             cx,
                         );
                     }))
-                    .child(format!("+ Add {}", collection.item_label)),
+                    .child(icons::render_vector(
+                        VectorIcon::Plus,
+                        11.0,
+                        rgba(0xffffffff),
+                    ))
+                    .child(format!("Add {}", collection.item_label)),
             );
 
         let badge_field = collection.fields.iter().find(|f| f.is_badge);
@@ -3181,16 +2491,12 @@ impl SettingsView {
             .unwrap_or_else(|| "Details".to_string());
 
         let list_card: AnyElement = if collection.items.is_empty() {
-            div()
+            ui::card(t)
                 .p_4()
-                .rounded_xl()
-                .bg(t.surface_card)
-                .border_1()
-                .border_color(t.divider)
                 .text_xs()
                 .text_color(t.text_subtle)
                 .child(format!(
-                    "No {}s yet. Click \"+ Add {}\" or press ⌘N.",
+                    "No {}s yet. Click \"Add {}\" or press ⌘N.",
                     collection.item_label.to_lowercase(),
                     collection.item_label
                 ))
@@ -3198,9 +2504,7 @@ impl SettingsView {
         } else {
             let table_header = div()
                 .h(px(32.0))
-                .px_3p5()
-                .rounded_t(px(15.0))
-                .bg(t.table_header)
+                .px_4()
                 .border_b_1()
                 .border_color(t.divider)
                 .flex()
@@ -3222,25 +2526,9 @@ impl SettingsView {
                         .child(col2_label),
                 )
                 .child(div().flex_1().min_w_0().child(col3_label))
-                .child(
-                    div()
-                        .w(px(TABLE_ACTIONS_COL_WIDTH))
-                        .flex_shrink_0()
-                        .flex()
-                        .justify_end()
-                        .child("Actions"),
-                );
+                .child(div().w(px(TABLE_ACTIONS_COL_WIDTH)).flex_shrink_0());
 
-            let mut table = div()
-                .rounded(px(16.0))
-                .bg(t.surface_card)
-                .border_1()
-                .border_color(t.divider)
-                .shadow(vec![t.top_specular_shadow()])
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(table_header);
+            let mut table = ui::card(t).overflow_hidden().child(table_header);
 
             let item_count = collection.items.len();
             for (idx, item) in collection.items.iter().enumerate() {
@@ -3285,10 +2573,10 @@ impl SettingsView {
                     div()
                         .id(("collection-row", idx))
                         .h(px(40.0))
-                        .px_3p5()
-                        .when(is_last, |d| d.rounded_b(px(15.0)))
+                        .group("collection-row")
+                        .px_4()
+                        .when(is_last, |d| d.rounded_b(px(11.0)))
                         .when(idx > 0, move |d| d.border_t_1().border_color(t.divider))
-                        .when(idx % 2 == 1, move |d| d.bg(t.row_stripe))
                         .flex()
                         .items_center()
                         .gap_3()
@@ -3328,6 +2616,9 @@ impl SettingsView {
                                 .items_center()
                                 .justify_end()
                                 .gap_1()
+                                // Dimmed until the row is hovered so the data reads first.
+                                .opacity(0.6)
+                                .group_hover("collection-row", |s| s.opacity(1.0))
                                 .child(
                                     div()
                                         .id(("collection-edit", idx))
@@ -3357,7 +2648,7 @@ impl SettingsView {
                                         .py_1()
                                         .rounded_md()
                                         .text_xs()
-                                        .text_color(t.text_subtle)
+                                        .text_color(t.text_muted)
                                         .cursor_pointer()
                                         .hover(move |s| {
                                             s.bg(t.destructive_hover).text_color(t.destructive)
@@ -3391,9 +2682,7 @@ impl SettingsView {
         let t = self.theme;
         let table_header = div()
             .h(px(32.0))
-            .px_3p5()
-            .rounded_t(px(15.0))
-            .bg(t.table_header)
+            .px_4()
             .border_b_1()
             .border_color(t.divider)
             .flex()
@@ -3416,16 +2705,7 @@ impl SettingsView {
             )
             .child(div().flex_1().min_w_0().child("Details"));
 
-        let mut table = div()
-            .rounded(px(16.0))
-            .bg(t.surface_card)
-            .border_1()
-            .border_color(t.divider)
-            .shadow(vec![t.top_specular_shadow()])
-            .overflow_hidden()
-            .flex()
-            .flex_col()
-            .child(table_header);
+        let mut table = ui::card(t).overflow_hidden().child(table_header);
 
         let cmd_count = commands.len();
         for (idx, cmd) in commands.iter().enumerate() {
@@ -3451,10 +2731,9 @@ impl SettingsView {
                 div()
                     .id(("command-row", idx))
                     .h(px(36.0))
-                    .px_3p5()
-                    .when(is_last, |d| d.rounded_b(px(15.0)))
+                    .px_4()
+                    .when(is_last, |d| d.rounded_b(px(11.0)))
                     .when(idx > 0, move |d| d.border_t_1().border_color(t.divider))
-                    .when(idx % 2 == 1, move |d| d.bg(t.row_stripe))
                     .flex()
                     .items_center()
                     .gap_3()
@@ -3493,27 +2772,25 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2p5()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(ui::section_eyebrow("Commands", t))
-                    .child(
-                        div()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded(px(5.0))
-                            .bg(t.chip_bg)
-                            .font_family(ui::MONO_FONT)
-                            .text_size(px(10.5))
-                            .text_color(t.text_subtle)
-                            .child(format!("{}", commands.len())),
-                    ),
-            )
+            .child(ui::section_heading("Commands", t))
             .child(table)
             .into_any_element()
     }
+}
+
+/// Titled block of related controls on the General tab.
+fn settings_group(label: &'static str, content: impl IntoElement, t: Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().px_1().child(ui::section_heading(label, t)))
+        .child(content)
+}
+
+/// Inset hairline between rows of a [`ui::card`].
+fn divider(t: Theme) -> impl IntoElement {
+    div().mx_4().h(px(1.0)).bg(t.divider)
 }
 
 /// Converts verbose form labels like `"Leader Key"`, `"Base URL"`, or `"Template (...)"`
@@ -3594,7 +2871,7 @@ impl Render for SettingsView {
             .child(body);
 
         if let Some((notice, ok)) = &self.status_notice {
-            let color = if *ok { t.ready } else { t.pending };
+            let color = if *ok { t.accent } else { t.pending };
             root = root.child(
                 div()
                     .h(px(32.0))
@@ -3607,13 +2884,7 @@ impl Render for SettingsView {
                     .items_center()
                     .gap_2()
                     .text_xs()
-                    .child(
-                        div()
-                            .size(px(6.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(color),
-                    )
+                    .child(ui::status_dot(color))
                     .child(
                         div()
                             .text_color(t.text_muted)
