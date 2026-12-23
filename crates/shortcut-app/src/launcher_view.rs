@@ -33,11 +33,14 @@ const MAX_CARD_HEIGHT: f32 = 528.0;
 pub const CANVAS_WIDTH: f32 = LAUNCHER_WIDTH + SHADOW_PAD_X * 2.0;
 pub const CANVAS_HEIGHT: f32 = MAX_CARD_HEIGHT + SHADOW_PAD_TOP + SHADOW_PAD_BOTTOM;
 
-const PREVIEW_BAR_HEIGHT: f32 = 46.0;
+const PREVIEW_BAR_HEIGHT: f32 = 44.0;
 const NOTICE_BANNER_HEIGHT: f32 = 36.0;
-const ROW_HEIGHT: f32 = 46.0;
+const ROW_HEIGHT: f32 = 44.0;
 const LIST_PAD_Y: f32 = 8.0;
-const FOOTER_HEIGHT: f32 = 38.0;
+const FOOTER_HEIGHT: f32 = 40.0;
+/// Corner radius of the floating shell, and of its innermost full-width bars.
+const SHELL_RADIUS: f32 = 18.0;
+const ROW_RADIUS: f32 = 10.0;
 const DETAIL_HEIGHT: f32 = 348.0;
 const HEIGHT_ANIM_DURATION: Duration = Duration::from_millis(165);
 const ENTRANCE_ANIM_DURATION: Duration = Duration::from_millis(120);
@@ -419,8 +422,8 @@ impl LauncherView {
         }
 
         let rows = matches.len().min(max_rows);
-        // Exact vertical budget: input (60) + optional notice (36) + list divider (1)
-        // + list padding (16) + rows (N * 46) + footer (38) + outer border (2).
+        // Exact vertical budget: input + optional notice + list divider (1) + list padding
+        // + rows + footer + outer border (2).
         COMPACT_HEIGHT
             + notice_h
             + 1.0
@@ -775,8 +778,8 @@ impl LauncherView {
             .w_full()
             .flex()
             .items_center()
-            .gap_2()
-            .px_4();
+            .gap_3()
+            .px(px(18.0));
 
         if let Some(frame) = self.session.current_view() {
             let title = frame.view.title().to_string();
@@ -787,13 +790,10 @@ impl LauncherView {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .h(px(26.0))
+                    .h(px(28.0))
                     .px_2p5()
-                    .rounded(px(7.0))
+                    .rounded(px(8.0))
                     .bg(t.chip_bg)
-                    .border_1()
-                    .border_color(t.chip_border)
-                    .shadow(vec![t.top_specular_shadow()])
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text_muted)
@@ -822,11 +822,8 @@ impl LauncherView {
                     .gap_1p5()
                     .h(px(28.0))
                     .px_2p5()
-                    .rounded_full()
+                    .rounded(px(8.0))
                     .bg(t.accent_soft)
-                    .border_1()
-                    .border_color(t.accent_border)
-                    .shadow(vec![t.top_specular_shadow()])
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(t.text)
@@ -860,12 +857,10 @@ impl LauncherView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .h(px(24.0))
-                            .px_2()
-                            .rounded(px(6.0))
+                            .h(px(28.0))
+                            .px_2p5()
+                            .rounded(px(8.0))
                             .bg(t.chip_bg)
-                            .border_1()
-                            .border_color(t.chip_border)
                             .text_xs()
                             .text_color(t.text_subtle)
                             .cursor_pointer()
@@ -878,7 +873,7 @@ impl LauncherView {
                                     cx.notify();
                                 }
                             }))
-                            .child(format!("{}:", spec.name))
+                            .child(spec.name.clone())
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
@@ -889,7 +884,8 @@ impl LauncherView {
                 }
             }
         } else {
-            bar = bar.child(ui::kiana_mark(22.0, t));
+            // Pulled in so the query text lines up with the row titles below it.
+            bar = bar.child(div().mx(px(-3.0)).child(ui::kihana_logo(t)));
         }
 
         let is_detail = matches!(
@@ -932,8 +928,8 @@ impl LauncherView {
                             .min_h_auto()
                             .max_h_auto()
                             .whitespace_nowrap()
-                            .text_base()
-                            .line_height(px(24.0))
+                            .text_size(px(18.0))
+                            .line_height(px(26.0))
                             .text_color(t.text),
                     ),
             );
@@ -944,11 +940,7 @@ impl LauncherView {
                 if idx > active.active_index {
                     bar = bar.child(
                         div()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_md()
-                            .border_1()
-                            .border_color(t.divider)
+                            .flex_shrink_0()
                             .text_xs()
                             .text_color(t.text_subtle)
                             .child(spec.name.clone()),
@@ -970,12 +962,7 @@ impl LauncherView {
         let dot_color = if notice.is_warning {
             t.pending
         } else {
-            t.ready
-        };
-        let bg_color = if notice.is_warning {
-            t.destructive_hover
-        } else {
-            t.table_header
+            t.accent
         };
         let text_color = if notice.is_warning {
             t.text
@@ -990,9 +977,9 @@ impl LauncherView {
                 .min_h(px(NOTICE_BANNER_HEIGHT))
                 .flex_shrink_0()
                 .w_full()
-                .px_4()
-                .when(is_bottom, |d| d.rounded_b(px(19.0)))
-                .bg(bg_color)
+                .px(px(18.0))
+                .when(is_bottom, |d| d.rounded_b(px(SHELL_RADIUS - 1.0)))
+                .when(notice.is_warning, |d| d.bg(t.destructive_hover))
                 .border_t_1()
                 .border_color(t.divider)
                 .flex()
@@ -1006,13 +993,7 @@ impl LauncherView {
                         .gap_2()
                         .min_w_0()
                         .flex_1()
-                        .child(
-                            div()
-                                .size(px(6.0))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .bg(dot_color),
-                        )
+                        .child(ui::status_dot(dot_color))
                         .child(
                             div()
                                 .text_xs()
@@ -1048,7 +1029,7 @@ impl LauncherView {
     fn render_preview_strip(&self) -> Option<AnyElement> {
         let preview = self.session.live_preview()?;
         let t = self.theme;
-        let dot_color = if preview.ready { t.ready } else { t.pending };
+        let dot_color = if preview.ready { t.accent } else { t.pending };
 
         let mut row = div()
             .h(px(PREVIEW_BAR_HEIGHT))
@@ -1059,9 +1040,7 @@ impl LauncherView {
             .items_center()
             .justify_between()
             .gap_3()
-            .px_4()
-            .rounded_b(px(19.0))
-            .bg(t.table_header)
+            .px(px(18.0))
             .border_t_1()
             .border_color(t.divider)
             .child(
@@ -1071,13 +1050,7 @@ impl LauncherView {
                     .gap_2p5()
                     .min_w_0()
                     .flex_1()
-                    .child(
-                        div()
-                            .size(px(6.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(dot_color),
-                    )
+                    .child(ui::status_dot(dot_color))
                     .child(
                         div()
                             .text_xs()
@@ -1120,8 +1093,8 @@ impl LauncherView {
         if matches.is_empty() {
             return div()
                 .w_full()
-                .py_4()
-                .px_4()
+                .h(px(57.0))
+                .px(px(18.0))
                 .border_t_1()
                 .border_color(t.divider)
                 .flex()
@@ -1130,15 +1103,10 @@ impl LauncherView {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(t.text_subtle)
+                        .text_color(t.text_muted)
                         .child("No matching commands"),
                 )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(t.text_subtle)
-                        .child("Esc to clear"),
-                )
+                .child(ui::kbd_hint("Esc", "Clear", t))
                 .into_any_element();
         }
 
@@ -1160,7 +1128,7 @@ impl LauncherView {
                 selected,
                 ROW_HEIGHT,
                 0.0,
-                11.0,
+                ROW_RADIUS,
                 t,
             ));
         }
@@ -1170,39 +1138,17 @@ impl LauncherView {
             let spec = &matched.command.spec;
             let icon = spec.icon.clone().unwrap_or_else(|| "·".to_string());
 
-            let mut right = div().flex_shrink_0().flex().items_center().gap_2();
-            if let Some(leader) = &spec.leader {
-                right = right.child(ui::leader_badge(
-                    leader.clone(),
-                    matched.exact_leader || is_selected,
-                    t,
-                ));
-            }
-            if !spec.arguments.is_empty() {
-                right = right.child(ui::kbd("Tab", t));
-            }
-            right = right.child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(if is_selected {
-                        t.text_muted
-                    } else {
-                        t.text_subtle
-                    })
-                    .child(matched.command.plugin_name.clone()),
-            );
-
             let row = div()
                 .id(("root-row", idx))
                 .h(px(ROW_HEIGHT))
                 .flex_shrink_0()
                 .w_full()
-                .px_3()
-                .rounded(px(11.0))
+                .px(px(10.0))
+                .rounded(px(ROW_RADIUS))
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .gap_4()
                 .cursor_pointer()
                 .when(!is_selected, move |d| d.hover(move |s| s.bg(t.row_hover)))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1214,10 +1160,10 @@ impl LauncherView {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2p5()
+                        .gap_3()
                         .min_w_0()
                         .flex_1()
-                        .child(ui::icon_tile(&icon, is_selected, t))
+                        .child(ui::row_icon(&icon, is_selected, t))
                         .child(
                             div()
                                 .text_sm()
@@ -1241,30 +1187,34 @@ impl LauncherView {
                             )
                         }),
                 )
-                .child(right);
+                .when_some(spec.leader.clone(), |d, leader| {
+                    d.child(div().flex_shrink_0().child(ui::leader_badge(
+                        leader,
+                        matched.exact_leader || is_selected,
+                        t,
+                    )))
+                });
 
             list = list.child(row);
         }
 
-        let has_args = matches
-            .get(selected)
-            .is_some_and(|m| !m.command.spec.arguments.is_empty());
+        let selected_match = matches.get(selected);
+        let has_args = selected_match.is_some_and(|m| !m.command.spec.arguments.is_empty());
 
-        let footer_hints: Vec<(&'static str, &'static str)> = if has_args {
-            vec![("Enter", "Run"), ("Tab", "Args"), ("Esc", "Close")]
-        } else {
-            vec![("Enter", "Run"), ("↑↓", "Navigate"), ("Esc", "Close")]
-        };
+        let mut footer_hints: Vec<(&'static str, &'static str)> = Vec::new();
+        if has_args {
+            footer_hints.push(("Tab", "Arguments"));
+        }
+        footer_hints.push(("Enter", "Run"));
 
+        // Name the selected command's plugin once here instead of repeating it on every row.
         let (footer_left, is_preview) = if let Some(preview) = self.session.live_preview() {
             (preview.detail.clone(), true)
         } else {
             (
-                format!(
-                    "{} command{}",
-                    matches.len(),
-                    if matches.len() == 1 { "" } else { "s" }
-                ),
+                selected_match
+                    .map(|m| m.command.plugin_name.clone())
+                    .unwrap_or_default(),
                 false,
             )
         };
@@ -1321,7 +1271,13 @@ impl LauncherView {
                         .flex_col()
                         .items_center()
                         .gap_1()
-                        .child(div().text_sm().text_color(t.text_muted).child(title))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(t.text_muted)
+                                .child(title),
+                        )
                         .child(div().text_xs().text_color(t.text_subtle).child(subtitle))
                         .into_any_element()
                 } else {
@@ -1343,7 +1299,7 @@ impl LauncherView {
                             selected,
                             ROW_HEIGHT,
                             0.0,
-                            11.0,
+                            ROW_RADIUS,
                             t,
                         ));
                     }
@@ -1352,7 +1308,7 @@ impl LauncherView {
                         let is_selected = idx == selected;
                         let icon = item.icon.clone().unwrap_or_else(|| "·".to_string());
 
-                        let mut accessories = div().flex().items_center().gap_1p5();
+                        let mut accessories = div().flex_shrink_0().flex().items_center().gap_2p5();
                         for acc in &item.accessories {
                             match acc {
                                 Accessory::Tag(tag) => {
@@ -1360,9 +1316,9 @@ impl LauncherView {
                                         div()
                                             .px_1p5()
                                             .py_0p5()
-                                            .rounded_sm()
+                                            .rounded(px(5.0))
                                             .bg(t.chip_bg)
-                                            .text_xs()
+                                            .text_size(px(11.0))
                                             .text_color(t.text_muted)
                                             .child(tag.clone()),
                                     );
@@ -1380,28 +1336,23 @@ impl LauncherView {
 
                         let leading: AnyElement = if let Some(thumb) = &item.thumbnail {
                             div()
-                                .w(px(30.0))
-                                .h(px(30.0))
+                                .size(px(28.0))
                                 .flex_shrink_0()
-                                .rounded(px(8.0))
+                                // Keeps titles aligned with rows that use the 20px icon slot.
+                                .mx(px(-4.0))
+                                .rounded(px(6.0))
                                 .overflow_hidden()
-                                .bg(t.surface_sunken)
-                                .border_1()
-                                .border_color(if is_selected {
-                                    t.accent_border
-                                } else {
-                                    t.divider
-                                })
+                                .bg(t.chip_bg)
                                 .child(
                                     img(PathBuf::from(thumb))
                                         .w_full()
                                         .h_full()
-                                        .rounded(px(7.0))
+                                        .rounded(px(6.0))
                                         .object_fit(ObjectFit::Cover),
                                 )
                                 .into_any_element()
                         } else {
-                            ui::icon_tile(&icon, is_selected, t)
+                            ui::row_icon(&icon, is_selected, t)
                         };
 
                         let row = div()
@@ -1409,12 +1360,12 @@ impl LauncherView {
                             .h(px(ROW_HEIGHT))
                             .flex_shrink_0()
                             .w_full()
-                            .px_3()
-                            .rounded(px(11.0))
+                            .px(px(10.0))
+                            .rounded(px(ROW_RADIUS))
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap_3()
+                            .gap_4()
                             .cursor_pointer()
                             .when(!is_selected, move |d| d.hover(move |s| s.bg(t.row_hover)))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1426,7 +1377,7 @@ impl LauncherView {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2p5()
+                                    .gap_3()
                                     .min_w_0()
                                     .flex_1()
                                     .child(leading)
@@ -1491,13 +1442,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .child(body)
-                        .child(self.render_footer(
-                            list_view.title.clone(),
-                            false,
-                            &hints,
-                            has_actions,
-                            cx,
-                        ))
+                        .child(self.render_footer(String::new(), false, &hints, has_actions, cx))
                         .into_any_element(),
                 )
             }
@@ -1520,11 +1465,9 @@ impl LauncherView {
                             .w_full()
                             .max_h(px(206.0))
                             .p_2()
-                            .rounded(px(12.0))
+                            .rounded(px(10.0))
                             .overflow_hidden()
-                            .bg(t.surface_sunken)
-                            .border_1()
-                            .border_color(t.divider)
+                            .bg(t.chip_bg)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1539,31 +1482,40 @@ impl LauncherView {
                 }
 
                 if !detail.body.is_empty() {
-                    content = content
-                        .child(div().text_sm().text_color(t.text).child(detail.body.clone()));
+                    content = content.child(
+                        div()
+                            .text_sm()
+                            .line_height(px(22.0))
+                            .text_color(t.text)
+                            .child(detail.body.clone()),
+                    );
                 }
 
                 if !detail.metadata.is_empty() {
                     let mut meta = div()
-                        .pt_3()
+                        .pt_4()
                         .border_t_1()
                         .border_color(t.divider)
                         .flex()
                         .flex_col()
-                        .gap_1p5();
+                        .gap_2();
                     for item in &detail.metadata {
                         meta = meta.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
-                                .gap_4()
                                 .text_xs()
-                                .child(div().text_color(t.text_subtle).child(item.label.clone()))
                                 .child(
                                     div()
-                                        .font_family(ui::MONO_FONT)
-                                        .text_size(px(11.5))
+                                        .w(px(112.0))
+                                        .flex_shrink_0()
+                                        .text_color(t.text_subtle)
+                                        .child(item.label.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
                                         .text_color(t.text_muted)
                                         .truncate()
                                         .child(item.value.clone()),
@@ -1588,13 +1540,7 @@ impl LauncherView {
                         .flex()
                         .flex_col()
                         .child(content)
-                        .child(self.render_footer(
-                            detail.title.clone(),
-                            false,
-                            &hints,
-                            has_actions,
-                            cx,
-                        ))
+                        .child(self.render_footer(String::new(), false, &hints, has_actions, cx))
                         .into_any_element(),
                 )
             }
@@ -1607,18 +1553,17 @@ impl LauncherView {
 
         let mut list = div()
             .absolute()
-            .right(px(12.0))
-            .bottom(px(FOOTER_HEIGHT + 10.0))
-            .w(px(248.0))
-            .rounded(px(14.0))
+            .right(px(8.0))
+            .bottom(px(FOOTER_HEIGHT + 6.0))
+            .w(px(256.0))
+            .rounded(px(13.0))
             .bg(t.surface_elevated)
             .border_1()
             .border_color(t.border)
             .shadow(t.floating_shell_shadows())
             .p_1p5()
             .flex()
-            .flex_col()
-            .gap_0p5();
+            .flex_col();
 
         for (idx, action) in panel.actions.iter().enumerate() {
             let is_selected = idx == panel.selected_index;
@@ -1629,8 +1574,8 @@ impl LauncherView {
 
             let row = div()
                 .id(("action-row", idx))
+                .h(px(34.0))
                 .px_2p5()
-                .py_1p5()
                 .rounded(px(7.0))
                 .flex()
                 .items_center()
@@ -1638,10 +1583,8 @@ impl LauncherView {
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .when(is_selected, move |d| {
-                    d.bg(t.row_selected).shadow(vec![t.top_specular_shadow()])
-                })
-                .hover(move |s| s.bg(t.row_hover))
+                .when(is_selected, move |d| d.bg(t.row_selected))
+                .when(!is_selected, move |d| d.hover(move |s| s.bg(t.row_hover)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.session.select_index(idx);
                     let effects = this.session.submit();
@@ -1667,7 +1610,7 @@ impl LauncherView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme;
-        let mut right_box = div().flex_shrink_0().flex().items_center().gap_3();
+        let mut right_box = div().flex_shrink_0().flex().items_center().gap_4();
 
         for (key, label) in hints {
             right_box = right_box.child(ui::kbd_hint(key.to_string(), label.to_string(), t));
@@ -1677,32 +1620,15 @@ impl LauncherView {
             right_box = right_box.child(
                 div()
                     .id("actions-trigger")
-                    .px_2()
-                    .py_0p5()
-                    .rounded(px(6.0))
-                    .bg(t.chip_bg)
-                    .border_1()
-                    .border_color(t.chip_border)
-                    .flex()
-                    .items_center()
-                    .gap_1p5()
-                    .text_size(px(11.5))
-                    .text_color(t.text_muted)
                     .cursor_pointer()
-                    .hover(move |s| s.bg(t.row_selected).text_color(t.text))
+                    .hover(|s| s.opacity(0.75))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.session.toggle_action_panel() {
                             this.sync_window_height(window, cx);
                             cx.notify();
                         }
                     }))
-                    .child(
-                        div()
-                            .font_family(ui::MONO_FONT)
-                            .text_size(px(10.5))
-                            .child("⌘K"),
-                    )
-                    .child("Actions"),
+                    .child(ui::kbd_hint("⌘K", "Actions", t)),
             );
         }
 
@@ -1712,15 +1638,7 @@ impl LauncherView {
             .flex()
             .items_center()
             .gap_2()
-            .when(is_preview, move |d| {
-                d.child(
-                    div()
-                        .size(px(5.5))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(t.ready),
-                )
-            })
+            .when(is_preview, move |d| d.child(ui::status_dot(t.accent)))
             .child(
                 div()
                     .min_w_0()
@@ -1740,9 +1658,8 @@ impl LauncherView {
             .min_h(px(FOOTER_HEIGHT))
             .flex_shrink_0()
             .w_full()
-            .px_4()
-            .rounded_b(px(19.0))
-            .bg(t.table_header)
+            .pl(px(18.0))
+            .pr(px(14.0))
             .border_t_1()
             .border_color(t.divider)
             .flex()
@@ -1763,7 +1680,7 @@ impl Focusable for LauncherView {
 impl Render for LauncherView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let radius: Pixels = px(20.0);
+        let radius: Pixels = px(SHELL_RADIUS);
         let (card_height, entrance_opacity, entrance_offset_y) = self.step_animations(window);
         let reveal_opacity = ((card_height - COMPACT_HEIGHT) / 36.0).clamp(0.0, 1.0);
 

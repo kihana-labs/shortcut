@@ -5,13 +5,17 @@ use gpui::{
     prelude::*, px, size,
 };
 
+use crate::icons::{self, VectorIcon};
 use crate::settings_view::AppController;
 use crate::theme::Theme;
 
-const HUD_PILL_WIDTH: f32 = 340.0;
-const HUD_PILL_HEIGHT: f32 = 42.0;
-const HUD_CANVAS_WIDTH: f32 = HUD_PILL_WIDTH + 28.0;
-const HUD_CANVAS_HEIGHT: f32 = HUD_PILL_HEIGHT + 28.0;
+/// The pill hugs its message and truncates beyond this width.
+const HUD_PILL_MAX_WIDTH: f32 = 380.0;
+const HUD_PILL_HEIGHT: f32 = 38.0;
+/// Transparent margin around the pill that leaves room for its soft shadow.
+const HUD_SHADOW_PAD: f32 = 28.0;
+const HUD_CANVAS_WIDTH: f32 = HUD_PILL_MAX_WIDTH + HUD_SHADOW_PAD * 2.0;
+const HUD_CANVAS_HEIGHT: f32 = HUD_PILL_HEIGHT + HUD_SHADOW_PAD * 2.0;
 
 struct HudPillView {
     message: String,
@@ -25,7 +29,11 @@ impl Render for HudPillView {
             .map(|app| (app.settings.palette, app.settings.theme))
             .unwrap_or_default();
         let t = Theme::resolve(palette, mode, window.appearance());
-        let dot_color = if self.is_error { t.destructive } else { t.ready };
+        let (icon, icon_color) = if self.is_error {
+            (VectorIcon::Alert, t.destructive)
+        } else {
+            (VectorIcon::Check, t.accent)
+        };
         div()
             .size_full()
             .flex()
@@ -33,32 +41,23 @@ impl Render for HudPillView {
             .justify_center()
             .child(
                 div()
-                    .w(px(HUD_PILL_WIDTH))
+                    .max_w(px(HUD_PILL_MAX_WIDTH))
                     .h(px(HUD_PILL_HEIGHT))
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .gap_2p5()
-                    .px_4()
+                    .gap_2()
+                    .pl_3p5()
+                    .pr_4()
                     .rounded_full()
                     .bg(t.surface_elevated)
                     .border_1()
-                    .border_color(if self.is_error {
-                        t.destructive
-                    } else {
-                        t.border
-                    })
-                    .shadow(t.pill_shadows())
+                    .border_color(t.border)
+                    .shadow(t.hud_shadows())
+                    .child(icons::render_vector(icon, 14.0, icon_color))
                     .child(
                         div()
-                            .size(px(6.5))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(dot_color),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
+                            .min_w_0()
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.text)
                             .truncate()
@@ -74,7 +73,7 @@ pub fn show_floating_hud(message: String, cx: &mut App) {
     show_floating_hud_styled(message, false, cx);
 }
 
-/// Displays a floating HUD pill with either a ready or warning/error indicator dot.
+/// Displays a floating HUD pill with either a success check or an error glyph.
 pub fn show_floating_hud_styled(message: String, is_error: bool, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(HUD_CANVAS_WIDTH), px(HUD_CANVAS_HEIGHT)), cx);
     let mut options = WindowOptions::default()
