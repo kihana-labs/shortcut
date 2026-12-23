@@ -2,7 +2,7 @@
 
 A minimalist, GPU-accelerated macOS command launcher built with [gpui-ce](https://github.com/gpui-ce/gpui-ce) — combining instant two-keystroke leader keys and inline argument chips with a lean, declarative plugin architecture.
 
-[Watch the trailer](https://github.com/kihana-labs/shortcut/releases/download/v0.1.6/shortcut-trailer-1080p.mp4)
+https://github.com/user-attachments/assets/7885924b-f93b-4612-92a6-4eb94d3f9b62
 
 ## Install
 
