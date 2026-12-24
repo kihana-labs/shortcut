@@ -2,6 +2,8 @@
 
 A minimalist, GPU-accelerated macOS command launcher built with [gpui-ce](https://github.com/gpui-ce/gpui-ce) — combining instant two-keystroke leader keys and inline argument chips with a lean, declarative plugin architecture.
 
+https://github.com/user-attachments/assets/4d42d76f-86ce-4dcf-813e-cb0657533377
+
 ## Install
 
 Download the latest Apple Silicon release from [GitHub Releases](https://github.com/kihana-labs/shortcut/releases):
